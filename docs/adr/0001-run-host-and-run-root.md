@@ -1,0 +1,18 @@
+# ADR 0001: Run host and run root
+
+## Status
+
+Accepted.
+
+## Context
+
+Verification runs need a durable place for state and evidence outside any repository worktree, and several separate CLI calls must drive one live omp instance.
+
+## Decision
+
+- **Run root (D4):** The run root is `$OMP_VERIFY_HOME`, defaulting to `~/.omp/agent/omp-verify/`. Each run lives at `<root>/runs/<run-id>/` with `state.json`, `scratch/` (cwd and scratch project), and `evidence/` (`events.jsonl`, `summary.json`, `panes/`). A run id is `ov-<UTC yyyymmddHHMMss>-<6 lowercase hex>` and also names the omp profile (`omp-verify-<run-id>`) and tmux socket/window. Evidence stays outside repository worktrees so it never changes a `candidate_identity`. Tests set `OMP_VERIFY_HOME` to a temp directory.
+- **Run host (D7):** `omp launch` starts a detached run host (a Node process of this package) that owns the omp RPC child, appends every frame to `evidence/events.jsonl`, and serves later commands (`omp prompt`, `omp state`, `omp stop`) over a Unix socket at `<run>/host.sock`. `omp tools` and `omp subagents` read the evidence log. Host and omp PIDs and process-group ids are recorded in `state.json`; cleanup signals only those recorded processes.
+
+## Consequences
+
+Every CLI call can be a fresh process while one run keeps a single live omp under it. Tests isolate all run state by pointing `OMP_VERIFY_HOME` at a temp directory.

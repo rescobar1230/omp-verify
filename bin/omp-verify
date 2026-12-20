@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+SELF=$(realpath "$0" 2>/dev/null || readlink -f "$0")
+ROOT=$(dirname "$(dirname "$SELF")")
+exec node --import "$ROOT/node_modules/tsx/dist/loader.mjs" "$ROOT/src/cli/main.ts" "$@"

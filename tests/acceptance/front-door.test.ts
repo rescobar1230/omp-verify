@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import {
+  baseEnv,
+  BIN_PATH,
+  makeTempGitRepo,
+  parseJsonObject,
+  spawnCli,
+  withTempDir,
+} from "../helpers.ts";
+
+test("Story 15: omp-verify with no arguments and --help print the top-level help object", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const repo = makeTempGitRepo(join(dir, "repo"));
+    const env = baseEnv(home);
+
+    for (const args of [[], ["--help"]]) {
+      const result = await spawnCli(args, { cwd: repo, env });
+      assert.equal(result.code, 0, `exit code for ${JSON.stringify(args)}: ${result.stderr}`);
+      const body = parseJsonObject(result.stdout);
+      assert.equal(body.ok, true);
+      assert.equal(body.command, "help");
+      const data = body.data as Record<string, unknown>;
+      assert.equal(typeof data.usage, "string");
+      assert.ok((data.usage as string).includes("omp-verify"));
+      assert.equal(typeof data.summary, "string");
+      assert.ok((data.summary as string).length > 0);
+      const subcommands = data.subcommands as Array<Record<string, unknown>>;
+      assert.deepEqual(
+        subcommands.map((s) => s.name),
+        ["omp", "cli", "doctor", "evidence", "cleanup", "version"],
+      );
+      for (const sub of subcommands) {
+        assert.equal(typeof sub.summary, "string");
+        assert.ok((sub.summary as string).length > 0);
+        assert.ok(!(sub.summary as string).includes("\n"));
+        assert.deepEqual(Object.keys(sub).sort(), ["name", "summary"]);
+      }
+      const options = data.options as Array<Record<string, unknown>>;
+      assert.ok(Array.isArray(options));
+      assert.ok(options.every((o) => o.name === "--config" || o.name === "--help"));
+      const examples = data.examples as unknown[];
+      assert.ok(Array.isArray(examples) && examples.length >= 1);
+      assert.ok(examples.every((e) => typeof e === "string" && e.startsWith("omp-verify")));
+      assert.equal(result.stdout.trim().split("\n").length, 1);
+    }
+  });
+});
+
+test("Story 15: omp-verify version prints the driver version envelope", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const repo = makeTempGitRepo(join(dir, "repo"));
+    const result = await spawnCli(["version"], { cwd: repo, env: baseEnv(home) });
+    assert.equal(result.code, 0, result.stderr);
+    const body = parseJsonObject(result.stdout);
+    assert.deepEqual(body, {
+      ok: true,
+      command: "version",
+      data: { version: "0.1.0" },
+    });
+    assert.equal(result.stdout.trim().split("\n").length, 1);
+  });
+});
+
+test("Story 15: omp-verify doctor --help prints doctor group help with no subcommands", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const repo = makeTempGitRepo(join(dir, "repo"));
+    const result = await spawnCli(["doctor", "--help"], {
+      cwd: repo,
+      env: baseEnv(home),
+    });
+    assert.equal(result.code, 0, result.stderr);
+    const body = parseJsonObject(result.stdout);
+    assert.equal(body.ok, true);
+    assert.equal(body.command, "help");
+    const data = body.data as Record<string, unknown>;
+    assert.equal(typeof data.usage, "string");
+    assert.ok((data.usage as string).startsWith("omp-verify doctor"));
+    assert.equal(typeof data.summary, "string");
+    assert.ok((data.summary as string).length > 0);
+    assert.deepEqual(data.subcommands, []);
+    assert.ok(Array.isArray(data.examples) && data.examples.length >= 1);
+    assert.ok(
+      (data.examples as string[]).every((e) => e.startsWith("omp-verify doctor")),
+    );
+    assert.ok(Array.isArray(data.options));
+  });
+});
+
+test("Story 15: omp-verify version --help prints command help with typed options and examples", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const repo = makeTempGitRepo(join(dir, "repo"));
+    const result = await spawnCli(["version", "--help"], {
+      cwd: repo,
+      env: baseEnv(home),
+    });
+    assert.equal(result.code, 0, result.stderr);
+    const body = parseJsonObject(result.stdout);
+    assert.equal(body.ok, true);
+    assert.equal(body.command, "help");
+    const data = body.data as Record<string, unknown>;
+    assert.equal(data.usage, "omp-verify version [options]");
+    assert.equal(typeof data.summary, "string");
+    assert.ok((data.summary as string).length > 0);
+    assert.deepEqual(data.subcommands, []);
+    assert.ok(Array.isArray(data.examples));
+    assert.ok((data.examples as string[]).includes("omp-verify version"));
+    const options = data.options as Array<Record<string, unknown>>;
+    assert.ok(Array.isArray(options) && options.length > 0);
+    for (const option of options) {
+      assert.equal(typeof option.name, "string");
+      assert.ok((option.name as string).startsWith("--"));
+      assert.ok(["string", "number", "boolean", "string[]"].includes(option.type as string));
+      assert.ok(Object.hasOwn(option, "default"));
+      assert.equal(typeof option.description, "string");
+      assert.ok((option.description as string).length > 0);
+    }
+    const helpOption = options.find((o) => o.name === "--help");
+    assert.ok(helpOption);
+    assert.equal(helpOption.type, "boolean");
+    assert.equal(helpOption.default, false);
+    const configOption = options.find((o) => o.name === "--config");
+    assert.ok(configOption);
+    assert.equal(configOption.type, "string");
+  });
+});
+
+test("Story 14: unknown command exits 2 with a usage error naming the token and the help fix", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const repo = makeTempGitRepo(join(dir, "repo"));
+    const result = await spawnCli(["bogus"], {
+      cwd: repo,
+      env: baseEnv(home),
+    });
+    assert.equal(result.code, 2);
+    const body = parseJsonObject(result.stdout);
+    assert.equal(body.ok, false);
+    assert.equal(typeof body.command, "string");
+    const error = body.error as Record<string, unknown>;
+    assert.equal(error.code, "usage");
+    assert.equal(typeof error.message, "string");
+    assert.ok((error.message as string).includes("bogus"));
+    assert.equal(typeof error.fix, "string");
+    assert.ok((error.fix as string).includes("--help"));
+    assert.equal(error.fix, "omp-verify --help");
+    assert.equal(result.stdout.trim().split("\n").length, 1);
+  });
+});
+
+test("Story 14: unknown option exits 2 with a usage error naming the token and nearest level help fix", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const repo = makeTempGitRepo(join(dir, "repo"));
+    const env = baseEnv(home);
+    const cases: Array<{ args: string[]; fix: string }> = [
+      { args: ["--bogus"], fix: "omp-verify --help" },
+      { args: ["doctor", "--bogus"], fix: "omp-verify doctor --help" },
+    ];
+    for (const { args, fix } of cases) {
+      const result = await spawnCli(args, { cwd: repo, env });
+      assert.equal(result.code, 2, `exit code for ${args.join(" ")}`);
+      const body = parseJsonObject(result.stdout);
+      assert.equal(body.ok, false);
+      const error = body.error as Record<string, unknown>;
+      assert.equal(error.code, "usage");
+      assert.equal(typeof error.message, "string");
+      assert.ok((error.message as string).includes("--bogus"));
+      assert.ok((error.message as string).toLowerCase().includes("option"));
+      assert.equal(error.fix, fix);
+      assert.equal(result.stdout.trim().split("\n").length, 1);
+    }
+  });
+});
+
+test("Story 15: symlinked launcher runs version from another cwd", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(elsewhere, { recursive: true });
+    const link = join(dir, "omp-verify-link");
+    symlinkSync(BIN_PATH, link);
+    const result = await spawnCli(["version"], {
+      cwd: elsewhere,
+      env: baseEnv(home),
+      binPath: link,
+    });
+    assert.equal(result.code, 0, result.stderr);
+    const body = parseJsonObject(result.stdout);
+    assert.deepEqual(body, {
+      ok: true,
+      command: "version",
+      data: { version: "0.1.0" },
+    });
+  });
+});
