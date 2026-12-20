@@ -31,6 +31,7 @@ interface ParsedCli {
   values: Map<string, unknown>;
   optionNames: Set<string>;
   help: boolean;
+  sequence: { name: string; value: unknown }[];
 }
 
 interface CliState {
@@ -144,6 +145,7 @@ function parseArgs(argv: string[], state: CliState): ParsedCli {
   const values = new Map<string, unknown>();
   const optionNames = new Set<string>();
   let help = false;
+  const sequence: { name: string; value: unknown }[] = [];
 
   try {
     for (let index = 0; index < argv.length; index += 1) {
@@ -180,6 +182,7 @@ function parseArgs(argv: string[], state: CliState): ParsedCli {
           );
         }
         values.set(spec.name, true);
+        sequence.push({ name: spec.name, value: true });
         if (spec.name === "--help") {
           help = true;
         }
@@ -200,6 +203,7 @@ function parseArgs(argv: string[], state: CliState): ParsedCli {
         index += 1;
       }
       const converted = convertValue(spec, rawValue, positionals);
+      sequence.push({ name: spec.name, value: converted });
       if (spec.type === "string[]") {
         const existing = values.get(spec.name);
         const list = Array.isArray(existing) ? existing : [];
@@ -216,7 +220,7 @@ function parseArgs(argv: string[], state: CliState): ParsedCli {
     throw error;
   }
 
-  return { positionals, values, optionNames, help };
+  return { positionals, values, optionNames, help, sequence };
 }
 
 function resolvePositionals(positionals: string[]): ResolvedPath {
@@ -345,6 +349,7 @@ async function main(state: CliState): Promise<void> {
         [...GLOBAL_OPTIONS, ...resolved.spec.options],
         parsed,
       ),
+      sequence: parsed.sequence,
     };
     const data = await resolved.spec.run(args, {
       cwd: process.cwd(),

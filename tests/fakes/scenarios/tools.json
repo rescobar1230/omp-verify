@@ -1,0 +1,123 @@
+{
+  "version": "19.4.0",
+  "ready": {},
+  "responses": {
+    "negotiate_protocol": { "success": true, "data": { "protocolVersion": 2 } },
+    "set_subagent_subscription": { "success": true, "data": null },
+    "get_available_models": {
+      "success": true,
+      "data": {
+        "models": [
+          {
+            "provider": "anthropic",
+            "id": "claude-haiku-4-5",
+            "name": "Claude Haiku 4.5",
+            "reasoning": true
+          }
+        ]
+      }
+    },
+    "set_model": { "success": true, "data": {} },
+    "prompt": { "success": true, "data": null }
+  },
+  "onPrompt": [
+    [
+      {
+        "frame": {
+          "type": "tool_execution_start",
+          "toolCallId": "call_read_1",
+          "toolName": "read",
+          "args": { "path": "README.md" }
+        }
+      },
+      {
+        "frame": {
+          "type": "tool_execution_end",
+          "toolCallId": "call_read_1",
+          "toolName": "read",
+          "result": {
+            "content": [{ "type": "text", "text": "# README" }],
+            "details": {}
+          },
+          "isError": false
+        }
+      },
+      {
+        "frame": {
+          "type": "tool_execution_start",
+          "toolCallId": "call_bash_1",
+          "toolName": "bash",
+          "args": { "command": "ls" }
+        }
+      },
+      {
+        "frame": {
+          "type": "tool_execution_end",
+          "toolCallId": "call_bash_1",
+          "toolName": "bash",
+          "result": {
+            "content": [{ "type": "text", "text": "README.md" }],
+            "details": {}
+          },
+          "isError": false
+        }
+      },
+      {
+        "frame": {
+          "type": "subagent_event",
+          "payload": {
+            "id": "worker",
+            "event": {
+              "type": "tool_execution_start",
+              "toolCallId": "call_sub_1",
+              "toolName": "bash",
+              "args": { "command": "echo sub" }
+            }
+          }
+        }
+      },
+      {
+        "frame": {
+          "type": "subagent_event",
+          "payload": {
+            "id": "worker",
+            "event": {
+              "type": "tool_execution_end",
+              "toolCallId": "call_sub_1",
+              "toolName": "bash",
+              "result": {
+                "content": [{ "type": "text", "text": "sub" }],
+                "details": {}
+              },
+              "isError": false
+            }
+          }
+        }
+      },
+      {
+        "frame": {
+          "type": "agent_end",
+          "isTerminal": true,
+          "messages": [
+            {
+              "role": "assistant",
+              "content": [{ "type": "text", "text": "listed files" }]
+            }
+          ]
+        }
+      },
+      {
+        "frame": {
+          "type": "prompt_result",
+          "id": "{{id}}",
+          "agentInvoked": true,
+          "status": "completed",
+          "sessionSettled": false
+        }
+      },
+      { "delayMs": 20 },
+      { "frame": { "type": "session_settled" } }
+    ]
+  ],
+  "onStdinClose": { "exitCode": 0 }
+}
