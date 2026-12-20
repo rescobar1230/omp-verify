@@ -64,6 +64,15 @@ export function summarizeOmpRun(
       : cleanup !== undefined && typeof cleanup.at === "string"
         ? cleanup.at
         : null;
+  const modelSelected = [...events]
+    .reverse()
+    .find((event) => event.type === "model_selected");
+  const model =
+    modelSelected !== undefined &&
+    typeof modelSelected.provider === "string" &&
+    typeof modelSelected.id === "string"
+      ? `${modelSelected.provider}/${modelSelected.id}`
+      : null;
   return {
     runId: state.runId,
     driver: "omp",
@@ -74,7 +83,7 @@ export function summarizeOmpRun(
     assertions,
     passed: exitCode === 0 && assertions.every((assertion) => assertion.passed),
     ompVersion: state.omp?.version ?? null,
-    model: null,
+    model,
     spendUsd: null,
   };
 }

@@ -15,6 +15,7 @@ import {
 import { extensionStatus, resolveExtensions } from "../../drivers/omp/extensions.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
 import { ompArgs, profileName } from "../../drivers/omp/isolation.ts";
+import { selectModel, type ListedModel } from "../../drivers/omp/model-select.ts";
 import { resolveOmpBin } from "../../drivers/omp/omp-bin.ts";
 import { readEvents, recordEvent } from "../../drivers/omp/record.ts";
 import { procIdentity } from "../../drivers/process/proc-identity.ts";
@@ -31,7 +32,7 @@ function delay(ms: number): Promise<void> {
   return promise;
 }
 
-function checkOmpVersion(
+export function checkOmpVersion(
   bin: string,
   env: NodeJS.ProcessEnv,
 ): Promise<string> {
@@ -216,6 +217,18 @@ register({
       description: "Path to the omp executable (defaults to OMP_VERIFY_OMP_BIN, then omp on PATH)",
     },
     {
+      name: "--model",
+      type: "string",
+      default: null,
+      description: "Model to drive with as <provider>/<id> (defaults to launch.model from repo config, else the listed Claude Haiku at high thinking)",
+    },
+    {
+      name: "--thinking",
+      type: "string",
+      default: null,
+      description: "Thinking level passed to set_model (defaults to launch.thinking from repo config, else high)",
+    },
+    {
       name: "--extension",
       type: "string[]",
       default: [],
@@ -369,6 +382,160 @@ register({
                 extensionSpecs,
                 startupExtensionErrors(state.evidenceDir),
               );
+              const modelsResponse = await hostRequest(socketPath, {
+                op: "rpc",
+                command: { type: "get_available_models" },
+                timeoutMs: Math.max(1, deadline - Date.now()),
+              });
+              if (!modelsResponse.ok) {
+                throw new VerifyError(
+                  "precondition",
+                  `omp get_available_models failed: ${modelsResponse.message}`,
+                  "omp-verify doctor",
+                );
+              }
+              let modelsFrame: Record<string, unknown> | null = null;
+              if (
+                typeof modelsResponse.data === "object" &&
+                modelsResponse.data !== null &&
+                !Array.isArray(modelsResponse.data)
+              ) {
+                modelsFrame = modelsResponse.data as Record<string, unknown>;
+              }
+              if (modelsFrame === null || modelsFrame.success !== true) {
+                const ompError =
+                  modelsFrame !== null && typeof modelsFrame.error === "string"
+                    ? modelsFrame.error
+                    : "failed";
+                throw new VerifyError(
+                  "precondition",
+                  `omp get_available_models failed: ${ompError}`,
+                  "omp-verify doctor",
+                );
+              }
+              const modelsData = modelsFrame.data;
+              let rawModels: unknown[] | null = null;
+              if (
+                typeof modelsData === "object" &&
+                modelsData !== null &&
+                !Array.isArray(modelsData)
+              ) {
+                const modelsDataRecord = modelsData as Record<string, unknown>;
+                if (Array.isArray(modelsDataRecord.models)) {
+                  rawModels = modelsDataRecord.models;
+                }
+              }
+              if (rawModels === null) {
+                throw new VerifyError(
+                  "precondition",
+                  "omp get_available_models returned no models list",
+                  "omp-verify doctor",
+                );
+              }
+              const listed: ListedModel[] = [];
+              for (const row of rawModels) {
+                if (
+                  typeof row === "object" &&
+                  row !== null &&
+                  !Array.isArray(row)
+                ) {
+                  const rowRecord = row as Record<string, unknown>;
+                  if (
+                    typeof rowRecord.provider === "string" &&
+                    typeof rowRecord.id === "string"
+                  ) {
+                    const model: ListedModel = {
+                      provider: rowRecord.provider,
+                      id: rowRecord.id,
+                    };
+                    if (typeof rowRecord.name === "string") {
+                      model.name = rowRecord.name;
+                    }
+                    if (typeof rowRecord.reasoning === "boolean") {
+                      model.reasoning = rowRecord.reasoning;
+                    }
+                    if ("thinking" in rowRecord) {
+                      model.thinking = rowRecord.thinking;
+                    }
+                    listed.push(model);
+                  }
+                }
+              }
+              const optionModel =
+                typeof args.options["--model"] === "string"
+                  ? args.options["--model"]
+                  : null;
+              const optionThinking =
+                typeof args.options["--thinking"] === "string"
+                  ? args.options["--thinking"]
+                  : null;
+              const configModel =
+                typeof ctx.config?.launch?.model === "string"
+                  ? ctx.config.launch.model
+                  : null;
+              const configThinking =
+                typeof ctx.config?.launch?.thinking === "string"
+                  ? ctx.config.launch.thinking
+                  : null;
+              const requestModel = optionModel ?? configModel;
+              const modelSource =
+                optionModel !== null
+                  ? "option"
+                  : configModel !== null
+                    ? "config"
+                    : null;
+              const thinking = optionThinking ?? configThinking ?? "high";
+              const choice = selectModel(
+                listed,
+                {
+                  model: requestModel,
+                  modelSource,
+                  thinking,
+                },
+                { profileName: profileName(runId), configPath: ctx.configPath },
+              );
+              const setResponse = await hostRequest(socketPath, {
+                op: "rpc",
+                command: {
+                  type: "set_model",
+                  provider: choice.provider,
+                  modelId: choice.id,
+                  thinkingLevel: choice.thinkingLevel,
+                },
+                timeoutMs: Math.max(1, deadline - Date.now()),
+              });
+              if (!setResponse.ok) {
+                throw new VerifyError(
+                  "precondition",
+                  `omp refused model ${choice.provider}/${choice.id}: ${setResponse.message}`,
+                  "pick one of the listed models in --model or launch.model",
+                );
+              }
+              let setFrame: Record<string, unknown> | null = null;
+              if (
+                typeof setResponse.data === "object" &&
+                setResponse.data !== null &&
+                !Array.isArray(setResponse.data)
+              ) {
+                setFrame = setResponse.data as Record<string, unknown>;
+              }
+              if (setFrame === null || setFrame.success !== true) {
+                const ompError =
+                  setFrame !== null && typeof setFrame.error === "string"
+                    ? setFrame.error
+                    : "failed";
+                throw new VerifyError(
+                  "precondition",
+                  `omp refused model ${choice.provider}/${choice.id}: ${ompError}`,
+                  "pick one of the listed models in --model or launch.model",
+                );
+              }
+              const model = {
+                provider: choice.provider,
+                id: choice.id,
+                thinkingLevel: choice.thinkingLevel,
+                source: choice.source,
+              };
               state.omp = {
                 lane: "rpc",
                 bin: ompBin,
@@ -377,6 +544,7 @@ register({
                 profileName: profileName(runId),
                 socket: socketPath,
                 extensions: status.extensions,
+                model,
               };
               writeRunState(root, state);
               const extensionsRecord = await hostRequest(socketPath, {
@@ -391,6 +559,23 @@ register({
                 throw new VerifyError(
                   "precondition",
                   `Run host failed to record extension status: ${extensionsRecord.message}`,
+                  "omp-verify doctor",
+                );
+              }
+              const modelRecord = await hostRequest(socketPath, {
+                op: "record",
+                event: {
+                  type: "model_selected",
+                  provider: model.provider,
+                  id: model.id,
+                  thinkingLevel: model.thinkingLevel,
+                  source: model.source,
+                },
+              });
+              if (!modelRecord.ok) {
+                throw new VerifyError(
+                  "precondition",
+                  `Run host failed to record model selection: ${modelRecord.message}`,
                   "omp-verify doctor",
                 );
               }
@@ -411,6 +596,7 @@ register({
                 protocolVersion: 2,
                 extensions: status.extensions,
                 unexpected: status.unexpected,
+                model,
               };
             }
             if (status.state === "exited" && status.ready !== true) {

@@ -4,6 +4,20 @@
   "responses": {
     "negotiate_protocol": { "success": true, "data": { "protocolVersion": 2 } },
     "set_subagent_subscription": { "success": true, "data": null },
+    "get_available_models": {
+      "success": true,
+      "data": {
+        "models": [
+          {
+            "provider": "anthropic",
+            "id": "claude-haiku-4-5",
+            "name": "Claude Haiku 4.5",
+            "reasoning": true
+          }
+        ]
+      }
+    },
+    "set_model": { "success": true, "data": {} },
     "prompt": { "success": true, "data": { "agentInvoked": false } }
   },
   "onStdinClose": { "exitCode": 0 }

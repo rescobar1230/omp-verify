@@ -105,6 +105,7 @@ test("Story 1: omp launch returns protocolVersion 2 with isolated omp argv and e
   assert.deepEqual(Object.keys(data).sort(), [
     "evidenceDir",
     "extensions",
+    "model",
     "ompArgs",
     "ompVersion",
     "pids",
@@ -206,7 +207,7 @@ test("Story 1: omp launch returns protocolVersion 2 with isolated omp argv and e
   const summary = stopData.summary as Record<string, unknown>;
   assert.equal(summary.driver, "omp");
   assert.equal(summary.ompVersion, "19.4.0");
-  assert.equal(summary.model, null);
+  assert.equal(summary.model, "anthropic/claude-haiku-4-5");
   assert.equal(summary.spendUsd, null);
   assert.equal(summary.passed, true);
   assert.ok(Array.isArray(summary.commands));
@@ -280,9 +281,23 @@ test("Story 1: omp self-exit records omp_exit and summary, removes host.sock, an
         ready: {},
         responses: {
           negotiate_protocol: { success: true, data: { protocolVersion: 2 } },
-          set_subagent_subscription: {
+          set_subagent_subscription: { success: true, data: null },
+          get_available_models: {
             success: true,
-            data: null,
+            data: {
+              models: [
+                {
+                  provider: "anthropic",
+                  id: "claude-haiku-4-5",
+                  name: "Claude Haiku 4.5",
+                  reasoning: true,
+                },
+              ],
+            },
+          },
+          set_model: {
+            success: true,
+            data: {},
             then: [{ delayMs: 1000 }, { exit: exitCode }],
           },
         },
@@ -442,6 +457,20 @@ test("Story 1: events.jsonl logs rpc_out and rpc_in with seq from 1, reassembles
       responses: {
         negotiate_protocol: { success: true, data: { protocolVersion: 2 } },
         set_subagent_subscription: { success: true, data: null },
+        get_available_models: {
+          success: true,
+          data: {
+            models: [
+              {
+                provider: "anthropic",
+                id: "claude-haiku-4-5",
+                name: "Claude Haiku 4.5",
+                reasoning: true,
+              },
+            ],
+          },
+        },
+        set_model: { success: true, data: {} },
       },
       onStdinClose: { exitCode: 0 },
     },
@@ -874,6 +903,20 @@ test("Story 1: omp stop --timeout signals the process group and exits 1 check_fa
       responses: {
         negotiate_protocol: { success: true, data: { protocolVersion: 2 } },
         set_subagent_subscription: { success: true, data: null },
+        get_available_models: {
+          success: true,
+          data: {
+            models: [
+              {
+                provider: "anthropic",
+                id: "claude-haiku-4-5",
+                name: "Claude Haiku 4.5",
+                reasoning: true,
+              },
+            ],
+          },
+        },
+        set_model: { success: true, data: {} },
       },
       onStdinClose: { ignore: true },
       ignoreSigterm: true,

@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import {
   baseEnv,
+  FAKE_OMP_BIN,
   makeTempGitRepo,
   parseJsonObject,
   spawnCli,
@@ -46,20 +47,15 @@ test("Story 23: equal config pin passes the check and reaches dispatch", async (
 
     const result = await spawnCli(["doctor"], {
       cwd: repo,
-      env: baseEnv(home),
+      env: { ...baseEnv(home), OMP_VERIFY_OMP_BIN: FAKE_OMP_BIN },
     });
-    assert.equal(result.code, 2, result.stderr);
+    assert.equal(result.code, 0, result.stdout + result.stderr);
     const body = parseJsonObject(result.stdout);
-    assert.equal(body.ok, false);
-    const error = body.error as Record<string, unknown>;
-    assert.equal(error.code, "usage");
-    assert.ok((error.message as string).includes("doctor"));
-    assert.ok(
-      (error.message as string).includes(
-        "no implemented command in this driver version",
-      ),
-    );
-    assert.equal(error.fix, "omp-verify --help");
+    assert.equal(body.ok, true);
+    assert.equal(body.command, "doctor");
+    const data = body.data as Record<string, unknown>;
+    const checks = data.checks as Array<Record<string, unknown>>;
+    assert.ok(checks.some((check) => check.name === "omp" && check.ok === true));
   });
 });
 
@@ -70,15 +66,15 @@ test("Story 23: no config found skips the pin check and reaches dispatch", async
 
     const result = await spawnCli(["doctor"], {
       cwd: repo,
-      env: baseEnv(home),
+      env: { ...baseEnv(home), OMP_VERIFY_OMP_BIN: FAKE_OMP_BIN },
     });
-    assert.equal(result.code, 2, result.stderr);
+    assert.equal(result.code, 0, result.stdout + result.stderr);
     const body = parseJsonObject(result.stdout);
-    assert.equal(body.ok, false);
-    const error = body.error as Record<string, unknown>;
-    assert.equal(error.code, "usage");
-    assert.ok((error.message as string).includes("doctor"));
-    assert.equal(error.fix, "omp-verify --help");
+    assert.equal(body.ok, true);
+    assert.equal(body.command, "doctor");
+    const data = body.data as Record<string, unknown>;
+    const checks = data.checks as Array<Record<string, unknown>>;
+    assert.ok(checks.some((check) => check.name === "omp" && check.ok === true));
   });
 });
 
