@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { Caps } from "../drivers/omp/caps.ts";
 import type { ExtensionStatus } from "../drivers/omp/extensions.ts";
 import { VerifyError } from "./errors.ts";
 
@@ -43,6 +44,7 @@ export interface RunState {
     profileName: string;
     socket: string | null;
     extensions: ExtensionStatus[];
+    caps?: Caps;
     model?: {
       provider: string;
       id: string;

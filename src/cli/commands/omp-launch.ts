@@ -12,6 +12,7 @@ import {
   writeRunState,
   type RunState,
 } from "../../core/run-store.ts";
+import { resolveCaps } from "../../drivers/omp/caps.ts";
 import { extensionStatus, resolveExtensions } from "../../drivers/omp/extensions.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
 import { ompArgs, profileName } from "../../drivers/omp/isolation.ts";
@@ -239,13 +240,15 @@ register({
       name: "--max-cost",
       type: "number",
       default: null,
-      description: "Maximum spend in USD (defaults to launch.maxCostUsd from repo config, else 0.5)",
+      description:
+        "Maximum spend in USD (defaults to launch.maxCostUsd from repo config, else USD 0.5); the in-flight request can overshoot the spend cap",
     },
     {
       name: "--max-time",
       type: "number",
       default: null,
-      description: "Maximum wall-clock seconds (defaults to launch.maxTimeSec from repo config, else 600)",
+      description:
+        "Maximum wall-clock seconds (defaults to launch.maxTimeSec from repo config, else 600 s); the run host stops omp at maxTimeSec + 30 s grace",
     },
     {
       name: "--startup-timeout",
@@ -291,21 +294,30 @@ register({
       config: configExtensionInput,
     });
 
+    const caps = resolveCaps(
+      {
+        maxCost: args.options["--max-cost"],
+        maxTime: args.options["--max-time"],
+      },
+      ctx.config !== null && ctx.configPath !== null
+        ? {
+            maxCostUsd: ctx.config.launch?.maxCostUsd,
+            maxTimeSec: ctx.config.launch?.maxTimeSec,
+            path: ctx.configPath,
+          }
+        : null,
+    );
     const ompBinOption =
       typeof args.options["--omp-bin"] === "string" ? args.options["--omp-bin"] : null;
     const ompBin = resolveOmpBin(ompBinOption, ctx.env);
     const ompVersion = await checkOmpVersion(ompBin, ctx.env);
 
-    const maxCostOpt =
-      typeof args.options["--max-cost"] === "number" ? args.options["--max-cost"] : null;
-    const maxTimeOpt =
-      typeof args.options["--max-time"] === "number" ? args.options["--max-time"] : null;
     const startupTimeoutOpt =
       typeof args.options["--startup-timeout"] === "number"
         ? args.options["--startup-timeout"]
         : 30;
-    const maxCostUsd = maxCostOpt ?? ctx.config?.launch?.maxCostUsd ?? 0.5;
-    const maxTimeSec = maxTimeOpt ?? ctx.config?.launch?.maxTimeSec ?? 600;
+    const maxCostUsd = caps.maxCostUsd;
+    const maxTimeSec = caps.maxTimeSec;
     const extensions = extensionSpecs.map((spec) => spec.path);
     const configuredProfilesDir = ctx.env.OMP_VERIFY_PROFILES_DIR;
     const profilesDir =
@@ -327,7 +339,11 @@ register({
       maxTimeSec,
       lane: "rpc",
     });
-    const hostConfig = JSON.stringify({ ompBin, args: ompArguments });
+    const hostConfig = JSON.stringify({
+      ompBin,
+      args: ompArguments,
+      caps,
+    });
     const hostChild = spawn(
       process.execPath,
       [...process.execArgv, RUN_HOST_PATH, root, runId],
@@ -544,6 +560,7 @@ register({
                 profileName: profileName(runId),
                 socket: socketPath,
                 extensions: status.extensions,
+                caps,
                 model,
               };
               writeRunState(root, state);
@@ -596,6 +613,7 @@ register({
                 protocolVersion: 2,
                 extensions: status.extensions,
                 unexpected: status.unexpected,
+                caps,
                 model,
               };
             }

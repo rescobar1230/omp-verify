@@ -26,7 +26,7 @@ Shared verification toolkit for omp and CLI surfaces. Every command prints one J
 - Rule tests live in `tests/core/` and cover pure rules such as config discovery and version pin comparison.
 - Live smoke checks against real omp are manual acceptance checks recorded in `docs/verification/`.
 
-Tests use `node:test` and `node:assert/strict`. Every test sets `OMP_VERIFY_HOME` and `OMP_VERIFY_PROFILES_DIR` to temp directories.
+Tests use `node:test` and `node:assert/strict`. Every test sets `OMP_VERIFY_HOME` and `OMP_VERIFY_PROFILES_DIR` to temp directories. `OMP_VERIFY_BACKSTOP_GRACE_SEC` is a test seam that overrides the run host's 30 s wall-clock backstop grace when set to a positive finite number.
 
 ## References
 

@@ -26,6 +26,20 @@ export function summarizeOmpRun(
       }
       return assertion;
     });
+  const seenCaps = new Set<string>();
+  for (const event of events) {
+    if (event.type !== "cap_hit") {
+      continue;
+    }
+    if (event.cap !== "cost" && event.cap !== "time") {
+      continue;
+    }
+    if (seenCaps.has(event.cap)) {
+      continue;
+    }
+    seenCaps.add(event.cap);
+    assertions.push({ name: `cap: ${event.cap}`, passed: false });
+  }
   const timedOutPromptIds = new Set(
     events
       .filter((event) => event.type === "prompt_timeout" && typeof event.promptId === "string")
@@ -73,6 +87,14 @@ export function summarizeOmpRun(
     typeof modelSelected.id === "string"
       ? `${modelSelected.provider}/${modelSelected.id}`
       : null;
+  const spendEvents = events.filter((event) => event.type === "spend");
+  const lastSpend = spendEvents[spendEvents.length - 1];
+  const spendUsd =
+    lastSpend !== undefined &&
+    typeof lastSpend.spendUsd === "number" &&
+    Number.isFinite(lastSpend.spendUsd)
+      ? lastSpend.spendUsd
+      : null;
   return {
     runId: state.runId,
     driver: "omp",
@@ -84,6 +106,6 @@ export function summarizeOmpRun(
     passed: exitCode === 0 && assertions.every((assertion) => assertion.passed),
     ompVersion: state.omp?.version ?? null,
     model,
-    spendUsd: null,
+    spendUsd,
   };
 }

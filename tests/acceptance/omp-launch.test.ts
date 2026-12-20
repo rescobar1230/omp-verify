@@ -103,6 +103,7 @@ test("Story 1: omp launch returns protocolVersion 2 with isolated omp argv and e
   const data = launch.body.data as Record<string, unknown>;
   assert.equal(data.protocolVersion, 2);
   assert.deepEqual(Object.keys(data).sort(), [
+    "caps",
     "evidenceDir",
     "extensions",
     "model",
