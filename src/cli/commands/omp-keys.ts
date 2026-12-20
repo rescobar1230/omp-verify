@@ -1,5 +1,5 @@
 import { VerifyError } from "../../core/errors.ts";
-import { runRoot } from "../../core/run-store.ts";
+import { assertOwnedTmuxSocket, runRoot } from "../../core/run-store.ts";
 import { loadOmpRun, recordEvent } from "../../drivers/omp/record.ts";
 import { sendKeys } from "../../drivers/tmux/tmux.ts";
 import { register } from "../registry.ts";
@@ -59,6 +59,7 @@ register({
         `omp-verify evidence --run ${runId}`,
       );
     }
+    assertOwnedTmuxSocket(state.runId, tmux.socket);
     sendKeys(tmux, keys, literal);
     await recordEvent(root, state, { type: "keys", keys, literal });
     return { runId, sent: keys };

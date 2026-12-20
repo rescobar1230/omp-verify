@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { VerifyError } from "../../core/errors.ts";
 import { summarizeOmpRun } from "../../core/omp-summary.ts";
-import { runRoot } from "../../core/run-store.ts";
+import { assertOwnedTmuxSocket, runRoot } from "../../core/run-store.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
 import { appendAndRebuild, loadOmpRun, readEvents } from "../../drivers/omp/record.ts";
 import { procIdentity } from "../../drivers/process/proc-identity.ts";
@@ -33,7 +33,8 @@ register({
       name: "--dry-run",
       type: "boolean",
       default: false,
-      description: "Show recorded pids and whether they are alive; contacts no host and signals nothing",
+      description:
+        "Show recorded pids and whether they are alive; on a tmux run also show the keys stop would send and the tmux socket and window it would kill; contacts no host, sends no keys, and kills or signals nothing",
     },
   ],
   examples: [
@@ -54,8 +55,11 @@ register({
       typeof args.options["--timeout"] === "number" ? args.options["--timeout"] : 10;
     const root = runRoot(ctx.env);
     const state = loadOmpRun(root, runId, ["rpc", "tmux"]);
+    if (state.tmux !== null) {
+      assertOwnedTmuxSocket(state.runId, state.tmux.socket);
+    }
     if (args.options["--dry-run"] === true) {
-      return {
+      const data: Record<string, unknown> = {
         runId: state.runId,
         done: false,
         wouldStop: state.pids.map((entry) => ({
@@ -65,6 +69,21 @@ register({
           alive: procIdentity(entry.pid).alive,
         })),
       };
+      if (state.omp?.lane === "tmux") {
+        if (state.tmux === null) {
+          throw new VerifyError(
+            "precondition",
+            `Run ${runId} has no tmux window recorded`,
+            `omp-verify evidence --run ${runId}`,
+          );
+        }
+        data.wouldSendKeys = ["C-c", "C-c", "C-d"];
+        data.wouldKillTmux = {
+          socket: state.tmux.socket,
+          window: state.tmux.window,
+        };
+      }
+      return data;
     }
     const events = readEvents(state.evidenceDir);
     const exitEvent = [...events].reverse().find((event) => event.type === "omp_exit");

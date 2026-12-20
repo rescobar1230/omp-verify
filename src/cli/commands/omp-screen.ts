@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { VerifyError } from "../../core/errors.ts";
-import { runRoot } from "../../core/run-store.ts";
+import { assertOwnedTmuxSocket, runRoot } from "../../core/run-store.ts";
 import { loadOmpRun, recordAssertion, recordEvent } from "../../drivers/omp/record.ts";
 import { waitForStableScreen } from "../../drivers/tmux/screen-settle.ts";
 import { capturePane } from "../../drivers/tmux/tmux.ts";
@@ -138,6 +138,7 @@ register({
         `omp-verify evidence --run ${runId}`,
       );
     }
+    assertOwnedTmuxSocket(state.runId, tmux.socket);
     const result = await waitForStableScreen(
       () => capturePane(tmux),
       {

@@ -27,7 +27,7 @@ function ompExitFailure(frame: Record<string, unknown>): SettleState | null {
   };
 }
 
-function toPromptResultFrame(
+export function toPromptResultFrame(
   frame: Record<string, unknown>,
   promptId: string,
 ): PromptResultFrame {

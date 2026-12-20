@@ -442,6 +442,258 @@ test("Story 6: omp state --wait-for timeout exits 1 naming the expectation and l
   );
 });
 
+test("Story 6: omp state --wait-for treats a slow get_state past the deadline as expiry and records the last snapshot", async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const cwd = join(dirname(testEnv.home), "caller");
+  mkdirSync(cwd, { recursive: true });
+  const { runId, runDir } = await launchStateRun(cwd, testEnv.env, {
+    version: "19.4.0",
+    ready: {},
+    responses: {
+      negotiate_protocol: { success: true, data: { protocolVersion: 2 } },
+      set_subagent_subscription: { success: true, data: null },
+      get_available_models: {
+        success: true,
+        data: {
+          models: [
+            {
+              provider: "anthropic",
+              id: "claude-haiku-4-5",
+              name: "Claude Haiku 4.5",
+              reasoning: true,
+            },
+          ],
+        },
+      },
+      set_model: { success: true, data: {} },
+      get_state: [
+        {
+          success: true,
+          data: {
+            ...STATE_DATA,
+            contextUsage: { tokens: 10, contextWindow: 100, percent: 10 },
+          },
+        },
+        {
+          success: true,
+          data: {
+            ...STATE_DATA,
+            contextUsage: { tokens: 20, contextWindow: 100, percent: 20 },
+          },
+          delayMs: 3000,
+        },
+      ],
+    },
+    onStdinClose: { exitCode: 0 },
+  });
+
+  const result = await spawnCli(
+    [
+      "omp",
+      "state",
+      "--run",
+      runId,
+      "--wait-for",
+      "contextUsage.percent>=70",
+      "--timeout",
+      "1",
+    ],
+    { cwd, env: testEnv.env },
+  );
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  const body = parseJsonObject(result.stdout);
+  assert.equal(body.ok, false);
+  const error = body.error as {
+    code: string;
+    message: string;
+    fix: string;
+    context: Record<string, unknown>;
+  };
+  assert.equal(error.code, "check_failed");
+  assert.ok(error.message.includes("state: contextUsage.percent>=70"), error.message);
+  assert.ok(error.message.includes("10"), error.message);
+  assert.equal(error.fix, `omp-verify omp state --run ${runId}`);
+  assert.equal(error.context.runId, runId);
+  assert.deepEqual(error.context.contextUsage, {
+    tokens: 10,
+    contextWindow: 100,
+    percent: 10,
+  });
+  const expectedAssertions = [
+    { name: "state: contextUsage.percent>=70", passed: false, detail: "10" },
+  ];
+  assert.deepEqual(error.context.assertions, expectedAssertions);
+  assert.deepEqual(readSummary(runDir).assertions, expectedAssertions);
+  const snapshots = readEvents(runDir).filter(
+    (event) => event.type === "state_snapshot",
+  );
+  assert.equal(snapshots.length, 1);
+  assert.deepEqual(
+    (snapshots[0]?.data as Record<string, unknown>).contextUsage,
+    { tokens: 10, contextWindow: 100, percent: 10 },
+  );
+});
+
+test("Story 6: omp state --wait-for retries a get_state host timeout before a >10 s deadline and expires after it", { timeout: 30000 }, async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const cwd = join(dirname(testEnv.home), "caller");
+  mkdirSync(cwd, { recursive: true });
+  const { runId, runDir } = await launchStateRun(cwd, testEnv.env, {
+    version: "19.4.0",
+    ready: {},
+    responses: {
+      negotiate_protocol: { success: true, data: { protocolVersion: 2 } },
+      set_subagent_subscription: { success: true, data: null },
+      get_available_models: {
+        success: true,
+        data: {
+          models: [
+            {
+              provider: "anthropic",
+              id: "claude-haiku-4-5",
+              name: "Claude Haiku 4.5",
+              reasoning: true,
+            },
+          ],
+        },
+      },
+      set_model: { success: true, data: {} },
+      get_state: [
+        {
+          success: true,
+          data: {
+            ...STATE_DATA,
+            contextUsage: { tokens: 10, contextWindow: 100, percent: 10 },
+          },
+        },
+        {
+          success: true,
+          data: {
+            ...STATE_DATA,
+            contextUsage: { tokens: 20, contextWindow: 100, percent: 20 },
+          },
+          delayMs: 13000,
+        },
+      ],
+    },
+    onStdinClose: { exitCode: 0 },
+  });
+
+  const result = await spawnCli(
+    [
+      "omp",
+      "state",
+      "--run",
+      runId,
+      "--wait-for",
+      "contextUsage.percent>=70",
+      "--timeout",
+      "11",
+    ],
+    { cwd, env: testEnv.env },
+  );
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  const body = parseJsonObject(result.stdout);
+  assert.equal(body.ok, false);
+  const error = body.error as {
+    code: string;
+    message: string;
+    fix: string;
+    context: Record<string, unknown>;
+  };
+  assert.equal(error.code, "check_failed");
+  assert.ok(error.message.includes("state: contextUsage.percent>=70"), error.message);
+  assert.ok(error.message.includes("10"), error.message);
+  assert.equal(error.fix, `omp-verify omp state --run ${runId}`);
+  assert.equal(error.context.runId, runId);
+  assert.deepEqual(error.context.contextUsage, {
+    tokens: 10,
+    contextWindow: 100,
+    percent: 10,
+  });
+  const expectedAssertions = [
+    { name: "state: contextUsage.percent>=70", passed: false, detail: "10" },
+  ];
+  assert.deepEqual(error.context.assertions, expectedAssertions);
+  assert.deepEqual(readSummary(runDir).assertions, expectedAssertions);
+  const snapshots = readEvents(runDir).filter(
+    (event) => event.type === "state_snapshot",
+  );
+  assert.equal(snapshots.length, 1);
+  assert.deepEqual(
+    (snapshots[0]?.data as Record<string, unknown>).contextUsage,
+    { tokens: 10, contextWindow: 100, percent: 10 },
+  );
+});
+
+test("Story 6: omp state --wait-for slow get_state past the deadline with no snapshot fails naming the expectation and records nothing", async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const cwd = join(dirname(testEnv.home), "caller");
+  mkdirSync(cwd, { recursive: true });
+  const { runId, runDir } = await launchStateRun(cwd, testEnv.env, {
+    version: "19.4.0",
+    ready: {},
+    responses: {
+      negotiate_protocol: { success: true, data: { protocolVersion: 2 } },
+      set_subagent_subscription: { success: true, data: null },
+      get_available_models: {
+        success: true,
+        data: {
+          models: [
+            {
+              provider: "anthropic",
+              id: "claude-haiku-4-5",
+              name: "Claude Haiku 4.5",
+              reasoning: true,
+            },
+          ],
+        },
+      },
+      set_model: { success: true, data: {} },
+      get_state: { success: true, data: STATE_DATA, delayMs: 3000 },
+    },
+    onStdinClose: { exitCode: 0 },
+  });
+
+  const result = await spawnCli(
+    [
+      "omp",
+      "state",
+      "--run",
+      runId,
+      "--wait-for",
+      "contextUsage.percent>=70",
+      "--timeout",
+      "1",
+    ],
+    { cwd, env: testEnv.env },
+  );
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  const body = parseJsonObject(result.stdout);
+  assert.equal(body.ok, false);
+  const error = body.error as {
+    code: string;
+    message: string;
+    fix: string;
+    context: Record<string, unknown>;
+  };
+  assert.equal(error.code, "check_failed");
+  assert.ok(error.message.includes("state: contextUsage.percent>=70"), error.message);
+  assert.ok(error.message.includes("no snapshot"), error.message);
+  assert.equal(error.fix, `omp-verify omp state --run ${runId}`);
+  assert.equal(error.context.runId, runId);
+  const events = readEvents(runDir);
+  assert.equal(
+    events.filter((event) => event.type === "state_snapshot").length,
+    0,
+  );
+  assert.equal(events.filter((event) => event.type === "assertion").length, 0);
+  assert.deepEqual(readSummary(runDir).assertions, []);
+});
+
 test("Story 6: omp state --history lists every recorded snapshot on a stopped run", async (t) => {
   const testEnv = ompEnv();
   t.after(() => killRecorded(testEnv.home));
