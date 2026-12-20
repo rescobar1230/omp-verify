@@ -1,0 +1,64 @@
+import type { RepoConfig } from "../core/config.ts";
+
+export interface OptionSpec {
+  name: string;
+  type: "string" | "number" | "boolean" | "string[]";
+  default?: unknown;
+  description: string;
+  required?: boolean;
+}
+
+export interface CommandSpec {
+  path: string[];
+  summary: string;
+  options: OptionSpec[];
+  examples: string[];
+  run(args: ParsedArgs, ctx: CommandContext): Promise<unknown>;
+}
+
+export interface CommandContext {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  config: RepoConfig | null;
+  version: string;
+}
+
+export interface ParsedArgs {
+  positionals: string[];
+  options: Record<string, unknown>;
+}
+
+export interface GroupEntry {
+  name: string;
+  summary: string;
+}
+
+export const GROUPS: GroupEntry[] = [
+  { name: "omp", summary: "Drive an isolated omp instance over RPC or tmux." },
+  { name: "cli", summary: "Run and observe a CLI command in a scratch directory." },
+  { name: "doctor", summary: "Check host prerequisites and loaded extensions." },
+  { name: "evidence", summary: "Print a run's evidence path and summary." },
+  { name: "cleanup", summary: "Stop a run's processes and remove its scratch state." },
+  { name: "version", summary: "Print the omp-verify driver version." },
+];
+
+export const GLOBAL_OPTIONS: OptionSpec[] = [
+  {
+    name: "--config",
+    type: "string",
+    default: null,
+    description: "Path to the repo verify config JSON; defaults to discovery from cwd",
+  },
+  {
+    name: "--help",
+    type: "boolean",
+    default: false,
+    description: "Print help JSON for this level and exit",
+  },
+];
+
+export const COMMANDS: CommandSpec[] = [];
+
+export function register(spec: CommandSpec): void {
+  COMMANDS.push(spec);
+}
