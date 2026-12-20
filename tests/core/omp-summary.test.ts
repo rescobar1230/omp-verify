@@ -94,3 +94,13 @@ test("Story 1: summarizeOmpRun fails a nonzero exit, a failed assertion, or a mi
   assert.equal(missingExit.endedAt, null);
   assert.deepEqual(missingExit.assertions, []);
 });
+
+test("Story 11: summarizeOmpRun takes endedAt from the last cleanup event when omp never exited", () => {
+  const events: OmpEvent[] = [
+    { type: "cleanup", at: "2026-01-01T00:00:05.000Z", seq: 1, stopped: [], skipped: [] },
+    { type: "cleanup", at: "2026-01-01T00:00:09.000Z", seq: 2, stopped: [], skipped: [] },
+  ];
+  const summary = summarizeOmpRun(makeState(), events, "0.1.0");
+  assert.equal(summary.endedAt, "2026-01-01T00:00:09.000Z");
+  assert.equal(summary.passed, false);
+});

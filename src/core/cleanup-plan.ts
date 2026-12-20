@@ -4,7 +4,7 @@ import { VerifyError } from "./errors.ts";
 import { isValidRunId, type RunState } from "./run-store.ts";
 
 export interface CleanupPlan {
-  kill: { pid: number; pgid: number; role: string }[];
+  kill: { pid: number; pgid: number; role: string; startTime: string }[];
   tmux: { socket: string; window: string }[];
   remove: string[];
 }
@@ -88,42 +88,183 @@ export function buildPlan(state: RunState, runDir: string, profilesDir: string):
     remove.push(candidate);
   }
 
+  const hostEntry = state.pids.find(
+    (entry) => entry.role === "host" && entry.pgid === entry.pid,
+  );
+  const ordered = [
+    ...state.pids.filter((entry) => entry.role === "host"),
+    ...state.pids.filter((entry) => entry.role !== "host"),
+  ];
+  const kill: CleanupPlan["kill"] = [];
+  const seenPgids = new Set<number>();
+  for (const entry of ordered) {
+    if (typeof entry.startTime !== "string" || entry.startTime.length === 0) {
+      throw new VerifyError(
+        "precondition",
+        `Refusing recorded pid ${entry.pid} without a startTime`,
+        "edit the run's state.json or stop the process manually",
+      );
+    }
+    if (
+      entry.pgid !== entry.pid &&
+      !(hostEntry !== undefined && entry.pgid === hostEntry.pgid)
+    ) {
+      throw new VerifyError(
+        "precondition",
+        `Refusing recorded pid ${entry.pid} with pgid ${entry.pgid} outside its own process group`,
+        "edit the run's state.json or stop the process manually",
+      );
+    }
+    if (seenPgids.has(entry.pgid)) {
+      continue;
+    }
+    seenPgids.add(entry.pgid);
+    kill.push({
+      pid: entry.pid,
+      pgid: entry.pgid,
+      role: entry.role,
+      startTime: entry.startTime,
+    });
+  }
+
+  if (state.tmux !== null && state.tmux.socket !== `omp-verify-${state.runId}`) {
+    throw new VerifyError(
+      "precondition",
+      `Refusing tmux socket not owned by this run: ${state.tmux.socket}`,
+      "edit the run's state.json or stop the process manually",
+    );
+  }
+  const tmux =
+    state.tmux === null ? [] : [{ socket: state.tmux.socket, window: state.tmux.window }];
+
   return {
-    kill: state.pids.map((entry) => ({ pid: entry.pid, pgid: entry.pgid, role: entry.role })),
-    tmux: state.tmux === null ? [] : [{ socket: state.tmux.socket, window: state.tmux.window }],
+    kill,
+    tmux,
     remove,
   };
 }
 
 export interface CleanupPorts {
-  kill(pgid: number, signal: NodeJS.Signals): void;
-  isAlive(pid: number): boolean;
-  killTmuxServer(socket: string): void;
+  identity(pid: number): { alive: false } | { alive: true; startTime: string };
+  signalGroup(pgid: number, signal: NodeJS.Signals): void;
+  groupAlive(pgid: number): boolean;
+  sleep(ms: number): Promise<void>;
+  killTmuxServer(socket: string): "killed" | "no_server";
   removeDir(path: string): void;
 }
 
-export function executePlan(
+export interface CleanupResult {
+  stopped: { pid: number; role: string; signal: "SIGTERM" | "SIGKILL" }[];
+  skipped: { pid: number | null; socket?: string; role: string; reason: "gone" | "reused" }[];
+  failures: { target: string; error: string }[];
+}
+
+const POLL_MS = 100;
+
+export function identityStatus(
+  entry: { pid: number; startTime: string },
+  ports: Pick<CleanupPorts, "identity">,
+): "match" | "reused" | "gone" {
+  const identity = ports.identity(entry.pid);
+  if (!identity.alive) {
+    return "gone";
+  }
+  return identity.startTime === entry.startTime ? "match" : "reused";
+}
+
+async function waitForGroupExit(
+  ports: CleanupPorts,
+  pgid: number,
+  waitMs: number,
+): Promise<boolean> {
+  let waited = 0;
+  while (ports.groupAlive(pgid)) {
+    if (waited >= waitMs) {
+      return false;
+    }
+    const step = Math.min(POLL_MS, waitMs - waited);
+    await ports.sleep(step);
+    waited += step;
+  }
+  return true;
+}
+
+export async function executePlan(
   plan: CleanupPlan,
   ports: CleanupPorts,
-): { failures: { target: string; error: string }[] } {
-  const failures: { target: string; error: string }[] = [];
+  timing?: { termWaitMs: number; killWaitMs: number },
+): Promise<CleanupResult> {
+  const termWaitMs = timing?.termWaitMs ?? 5000;
+  const killWaitMs = timing?.killWaitMs ?? 2000;
+  const stopped: CleanupResult["stopped"] = [];
+  const skipped: CleanupResult["skipped"] = [];
+  const failures: CleanupResult["failures"] = [];
 
   for (const entry of plan.kill) {
+    const status = identityStatus(entry, ports);
+    if (status === "gone" || status === "reused") {
+      skipped.push({ pid: entry.pid, role: entry.role, reason: status });
+      continue;
+    }
     try {
-      if (ports.isAlive(entry.pid)) {
-        ports.kill(entry.pgid, "SIGTERM");
+      ports.signalGroup(entry.pgid, "SIGTERM");
+      stopped.push({ pid: entry.pid, role: entry.role, signal: "SIGTERM" });
+    } catch (error) {
+      failures.push({
+        target: `pid:${entry.pid}`,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      continue;
+    }
+    const deadAfterTerm = await waitForGroupExit(ports, entry.pgid, termWaitMs);
+    if (deadAfterTerm) {
+      continue;
+    }
+    const recheck = identityStatus(entry, ports);
+    if (recheck === "reused") {
+      const index = stopped.findIndex(
+        (item) => item.pid === entry.pid && item.role === entry.role,
+      );
+      if (index !== -1) {
+        stopped.splice(index, 1);
+      }
+      skipped.push({ pid: entry.pid, role: entry.role, reason: recheck });
+      continue;
+    }
+    try {
+      ports.signalGroup(entry.pgid, "SIGKILL");
+      const record = stopped.find(
+        (item) => item.pid === entry.pid && item.role === entry.role,
+      );
+      if (record === undefined) {
+        stopped.push({ pid: entry.pid, role: entry.role, signal: "SIGKILL" });
+      } else {
+        record.signal = "SIGKILL";
       }
     } catch (error) {
       failures.push({
         target: `pid:${entry.pid}`,
         error: error instanceof Error ? error.message : String(error),
       });
+      continue;
+    }
+    const deadAfterKill = await waitForGroupExit(ports, entry.pgid, killWaitMs);
+    if (!deadAfterKill) {
+      failures.push({ target: `pid:${entry.pid}`, error: "still alive after SIGKILL" });
     }
   }
 
   for (const entry of plan.tmux) {
     try {
-      ports.killTmuxServer(entry.socket);
+      const outcome = ports.killTmuxServer(entry.socket);
+      if (outcome === "no_server") {
+        skipped.push({
+          pid: null,
+          socket: entry.socket,
+          role: "tmux",
+          reason: "gone",
+        });
+      }
     } catch (error) {
       failures.push({
         target: `tmux:${entry.socket}`,
@@ -143,5 +284,5 @@ export function executePlan(
     }
   }
 
-  return { failures };
+  return { stopped, skipped, failures };
 }

@@ -61,7 +61,7 @@ test("Story 11: evidence --run prints runId, evidenceDir, recursive sorted files
     assert.equal(body.ok, true);
     assert.equal(body.command, "evidence");
     const data = body.data as unknown as Record<string, unknown>;
-    assert.deepEqual(Object.keys(data).sort(), ["evidenceDir", "files", "runId", "summary"]);
+    assert.deepEqual(Object.keys(data).sort(), ["cleaned", "evidenceDir", "files", "runId", "summary"]);
     assert.equal(data.runId, run.runId);
     assert.equal(data.evidenceDir, run.evidenceDir);
     assert.deepEqual(data.files, ["events.jsonl", "panes/a.txt", "summary.json"]);

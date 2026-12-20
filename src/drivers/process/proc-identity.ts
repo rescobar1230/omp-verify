@@ -18,3 +18,13 @@ export function procIdentity(pid: number): { alive: false } | { alive: true; sta
   }
   return { alive: true, startTime };
 }
+
+export function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code !== "ESRCH";
+  }
+}

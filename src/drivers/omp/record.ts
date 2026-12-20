@@ -58,7 +58,7 @@ export function readEvents(evidenceDir: string): OmpEvent[] {
   return events;
 }
 
-function appendAndRebuild(
+export function appendAndRebuild(
   state: RunState,
   event: { type: string } & Record<string, unknown>,
 ): void {
