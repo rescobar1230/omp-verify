@@ -1,0 +1,32 @@
+# omp-verify
+
+Shared verification toolkit for omp and CLI surfaces. Every command prints one JSON object on stdout and puts human text on stderr.
+
+## Development
+
+- Runtime: Node 26 (see `.node-version`, `engines`). Use the pinned toolchain.
+- Install: `npm ci`
+- Check: `npm run check` (typecheck, then tests)
+- Typecheck: `npm run typecheck`
+- Test: `npm test`
+
+## Layout
+
+- `bin/omp-verify`: POSIX sh launcher that resolves its own path and runs `src/cli/main.ts` through Node and tsx.
+- `src/core/`: host-free rules and state (`errors.ts`, `config.ts`).
+- `src/cli/`: control CLI front door (`main.ts`, `output.ts`, `help.ts`, `registry.ts`, `commands/`).
+- `src/drivers/<kind>/`: surface adapters (`src/drivers/cli/` holds the CLI driver; other kinds added in later slices).
+- `tests/`: tests and shared helpers.
+
+## Test tiers
+
+- Acceptance tests live in `tests/acceptance/` and spawn `bin/omp-verify` as a subprocess, asserting stdout JSON and exit codes.
+- Rule tests live in `tests/core/` and cover pure rules such as config discovery and version pin comparison.
+- Live smoke checks against real omp are manual acceptance checks recorded in `docs/verification/`.
+
+Tests use `node:test` and `node:assert/strict`. Every test sets `OMP_VERIFY_HOME` and `OMP_VERIFY_PROFILES_DIR` to temp directories.
+
+## References
+
+- Domain vocabulary: `GLOSSARY.md`
+- Architecture decisions: `docs/adr/`
