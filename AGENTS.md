@@ -24,7 +24,7 @@ Shared verification toolkit for omp and CLI surfaces. Every command prints one J
 - Rule tests live in `tests/core/` and cover pure rules such as config discovery and version pin comparison.
 - Live smoke checks against real omp are manual acceptance checks recorded in `docs/verification/`.
 
-Tests use `node:test` and `node:assert/strict`. Every test sets `OMP_VERIFY_HOME` to a temp directory.
+Tests use `node:test` and `node:assert/strict`. Every test sets `OMP_VERIFY_HOME` and `OMP_VERIFY_PROFILES_DIR` to temp directories.
 
 ## References
 

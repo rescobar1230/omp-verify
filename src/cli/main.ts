@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import "./commands/version.ts";
 import "./commands/cli-run.ts";
+import "./commands/evidence.ts";
+import "./commands/cleanup.ts";
 import {
   checkPin,
   findConfig,

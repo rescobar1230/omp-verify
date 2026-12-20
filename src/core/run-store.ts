@@ -5,6 +5,7 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -23,6 +24,7 @@ export interface RunState {
   pids: { pid: number; pgid: number; role: string }[];
   tmux: { socket: string; window: string } | null;
   profile: string | null;
+  cleanedAt?: string;
 }
 
 export function writeJsonAtomic(path: string, value: unknown): void {
@@ -101,4 +103,31 @@ export function readRun(root: string, runId: string): RunState {
 
 export function writeRunState(root: string, state: RunState): void {
   writeJsonAtomic(join(root, "runs", state.runId, "state.json"), state);
+}
+
+export function listRuns(root: string): RunState[] {
+  const runsDir = join(root, "runs");
+  let entries;
+  try {
+    entries = readdirSync(runsDir, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return [];
+    }
+    throw error;
+  }
+  const states: RunState[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    if (!existsSync(join(runsDir, entry.name, "state.json"))) {
+      continue;
+    }
+    states.push(readRun(root, entry.name));
+  }
+  states.sort(
+    (a, b) => b.createdAt.localeCompare(a.createdAt) || a.runId.localeCompare(b.runId),
+  );
+  return states;
 }

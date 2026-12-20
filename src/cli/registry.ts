@@ -38,7 +38,7 @@ export const GROUPS: GroupEntry[] = [
   { name: "cli", summary: "Run and observe a CLI command in a scratch directory." },
   { name: "doctor", summary: "Check host prerequisites and loaded extensions." },
   { name: "evidence", summary: "Print a run's evidence path and summary." },
-  { name: "cleanup", summary: "Stop a run's processes and remove its scratch state." },
+  { name: "cleanup", summary: "Remove a run's scratch and recorded processes; keep its evidence" },
   { name: "version", summary: "Print the omp-verify driver version." },
 ];
 
