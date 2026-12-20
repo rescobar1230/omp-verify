@@ -61,7 +61,7 @@ export function readEvents(evidenceDir: string): OmpEvent[] {
 export function appendAndRebuild(
   state: RunState,
   event: { type: string } & Record<string, unknown>,
-): void {
+): number {
   const events = readEvents(state.evidenceDir);
   const maxSeq = events.reduce(
     (max, entry) => (typeof entry.seq === "number" && entry.seq > max ? entry.seq : max),
@@ -73,21 +73,36 @@ export function appendAndRebuild(
     state.evidenceDir,
     summarizeOmpRun(state, [...events, full], driverVersion()),
   );
+  return full.seq;
 }
 
 export async function recordEvent(
   root: string,
   state: RunState,
   event: { type: string } & Record<string, unknown>,
-): Promise<void> {
+): Promise<number> {
   const socket = state.omp?.socket ?? null;
   if (socket !== null) {
     const response = await hostRequest(socket, { op: "record", event });
     if (response.ok) {
-      return;
+      const data = response.data;
+      if (
+        typeof data === "object" &&
+        data !== null &&
+        !Array.isArray(data) &&
+        "seq" in data &&
+        typeof data.seq === "number"
+      ) {
+        return data.seq;
+      }
+      throw new VerifyError(
+        "precondition",
+        "Run host record response has no numeric seq",
+        `omp-verify evidence --run ${state.runId}`,
+      );
     }
   }
-  appendAndRebuild(state, event);
+  return appendAndRebuild(state, event);
 }
 
 export async function recordAssertion(
