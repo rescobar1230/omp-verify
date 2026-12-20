@@ -187,6 +187,228 @@ test("Story 4: calls are ordered by their start frame's seq", () => {
   assert.equal(calls[1]?.complete, true);
 });
 
+const capturedToolCommandsEndFrame: Record<string, unknown> = {
+  type: "tool_execution_end",
+  toolCallId: "call_00_AXtEuJzbAgMKxHXaCfOa8696",
+  toolName: "bash",
+  result: {
+    content: [{ type: "text", text: "HELLO\n" }],
+    details: {
+      wallTimeNoticeEmitted: false,
+      timeoutSeconds: 30,
+      wallTimeMs: 43.74705999999969,
+      toolCommands: [
+        {
+          tool: "shout",
+          mode: "execute",
+          exitCode: 0,
+          args: { text: "hello" },
+          tier: "exec",
+        },
+      ],
+      trace: { v: 1, seq: 7, status: 0, script: "shout hello" },
+    },
+  },
+  isError: false,
+};
+
+test("D94: a completed bash call emits its execute tool-command dispatches right after it", () => {
+  const events: OmpEvent[] = [
+    promptIn(1, "2026-12-20T21:35:43.000Z", "prompt-a"),
+    rpcOut(189, "2026-12-20T21:35:43.507Z", capturedToolCommandsEndFrame),
+  ];
+  const bashCall = {
+    toolCallId: "call_00_AXtEuJzbAgMKxHXaCfOa8696",
+    name: "bash",
+    input: null,
+    result: capturedToolCommandsEndFrame.result,
+    isError: false,
+    startedAt: null,
+    endedAt: "2026-12-20T21:35:43.507Z",
+    seq: 189,
+    promptId: "prompt-a",
+    subagentId: null,
+    complete: true,
+  };
+  assert.deepEqual(collectToolCalls(events), [
+    bashCall,
+    {
+      toolCallId: "call_00_AXtEuJzbAgMKxHXaCfOa8696#0",
+      name: "shout",
+      input: { text: "hello" },
+      result: null,
+      isError: false,
+      startedAt: null,
+      endedAt: "2026-12-20T21:35:43.507Z",
+      seq: 189,
+      promptId: "prompt-a",
+      subagentId: null,
+      complete: true,
+      via: "bash",
+    },
+  ]);
+});
+
+test("D94: tool-command exit codes, modes, indexes, updates and subagents follow the frame rule", () => {
+  const events: OmpEvent[] = [
+    promptIn(1, "2026-01-01T00:00:00.000Z", "prompt-a"),
+    rpcOut(2, "2026-01-01T00:00:02.000Z", {
+      type: "tool_execution_start",
+      toolCallId: "call-bash",
+      toolName: "bash",
+      args: { command: "shout hi && shout fail" },
+    }),
+    rpcOut(3, "2026-01-01T00:00:03.000Z", {
+      type: "tool_execution_update",
+      toolCallId: "call-bash",
+      toolName: "bash",
+      result: {
+        content: [],
+        details: {
+          toolCommands: [
+            { tool: "partial", mode: "execute", exitCode: 0, args: {} },
+          ],
+        },
+      },
+    }),
+    rpcOut(4, "2026-01-01T00:00:04.000Z", {
+      type: "tool_execution_end",
+      toolCallId: "call-bash",
+      toolName: "bash",
+      result: {
+        content: [],
+        details: {
+          toolCommands: [
+            { tool: "shout", mode: "help", exitCode: 0, args: { text: "x" } },
+            { tool: "shout", mode: "execute", exitCode: 0, args: { text: "hi" } },
+            { tool: "shout", mode: "execute", exitCode: 2, args: { text: "fail" } },
+            { tool: "shout", mode: "execute", args: { text: "no-code" } },
+            null,
+            { tool: 7, mode: "execute" },
+          ],
+        },
+      },
+      isError: true,
+    }),
+    rpcOut(5, "2026-01-01T00:00:05.000Z", {
+      type: "subagent_event",
+      payload: {
+        id: "worker",
+        event: {
+          type: "tool_execution_start",
+          toolCallId: "call-sub-bash",
+          toolName: "bash",
+          args: { command: "shout sub" },
+        },
+      },
+    }),
+    rpcOut(6, "2026-01-01T00:00:06.000Z", {
+      type: "subagent_event",
+      payload: {
+        id: "worker",
+        event: {
+          type: "tool_execution_end",
+          toolCallId: "call-sub-bash",
+          toolName: "bash",
+          result: {
+            content: [],
+            details: {
+              toolCommands: [
+                { tool: "shout", mode: "execute", exitCode: 0, args: { text: "sub" } },
+              ],
+            },
+          },
+          isError: false,
+        },
+      },
+    }),
+  ];
+  const calls = collectToolCalls(events);
+  assert.deepEqual(
+    calls.map((call) => ({
+      toolCallId: call.toolCallId,
+      name: call.name,
+      input: call.input,
+      isError: call.isError,
+      seq: call.seq,
+      promptId: call.promptId,
+      subagentId: call.subagentId,
+      complete: call.complete,
+      via: call.via,
+    })),
+    [
+      {
+        toolCallId: "call-bash",
+        name: "bash",
+        input: { command: "shout hi && shout fail" },
+        isError: true,
+        seq: 2,
+        promptId: "prompt-a",
+        subagentId: null,
+        complete: true,
+        via: undefined,
+      },
+      {
+        toolCallId: "call-bash#1",
+        name: "shout",
+        input: { text: "hi" },
+        isError: false,
+        seq: 2,
+        promptId: "prompt-a",
+        subagentId: null,
+        complete: true,
+        via: "bash",
+      },
+      {
+        toolCallId: "call-bash#2",
+        name: "shout",
+        input: { text: "fail" },
+        isError: true,
+        seq: 2,
+        promptId: "prompt-a",
+        subagentId: null,
+        complete: true,
+        via: "bash",
+      },
+      {
+        toolCallId: "call-bash#3",
+        name: "shout",
+        input: { text: "no-code" },
+        isError: true,
+        seq: 2,
+        promptId: "prompt-a",
+        subagentId: null,
+        complete: true,
+        via: "bash",
+      },
+      {
+        toolCallId: "call-sub-bash",
+        name: "bash",
+        input: { command: "shout sub" },
+        isError: false,
+        seq: 5,
+        promptId: "prompt-a",
+        subagentId: "worker",
+        complete: true,
+        via: undefined,
+      },
+      {
+        toolCallId: "call-sub-bash#0",
+        name: "shout",
+        input: { text: "sub" },
+        isError: false,
+        seq: 5,
+        promptId: "prompt-a",
+        subagentId: "worker",
+        complete: true,
+        via: "bash",
+      },
+    ],
+  );
+  assert.equal(Object.hasOwn(calls[0] as object, "via"), false);
+  assert.equal(Object.hasOwn(calls[1] as object, "via"), true);
+});
+
 function makeCall(overrides: Partial<ToolCall> & { toolCallId: string; name: string }): ToolCall {
   return {
     input: null,
