@@ -6,7 +6,7 @@ import {
   type MapCheck,
   type MapFiles,
 } from "../../core/feature-map.ts";
-import { planInit } from "../../core/skill-template.ts";
+import { featureCandidatesForSurface, planInit } from "../../core/skill-template.ts";
 import { isPositiveFinite } from "../../drivers/omp/caps.ts";
 import { readMapFiles } from "../../drivers/repo/map-files.ts";
 import { repoFiles } from "../../drivers/repo/repo-files.ts";
@@ -194,7 +194,10 @@ register({
       surface,
       config: plan.config,
       files: plan.files.map((file) => ({ path: file.path, action: file.action })),
-      features: detection.featureCandidates.map((candidate) => candidate.id),
+      features: featureCandidatesForSurface(
+        detection.featureCandidates,
+        surface,
+      ).map((candidate) => candidate.id),
     };
     if (dryRun) {
       const mapCheck = checkFeatureMap(mapFilesFromPlan(plan.skillDir, plan.files));

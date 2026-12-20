@@ -267,7 +267,7 @@ test("Story 16: init applies model, thinking, cost and time options and writes n
   });
 });
 
-test("Story 16: mixed fixture --surface node-cli writes chosen run command and seeds all candidates", async () => {
+test("Story 16: mixed fixture --surface node-cli writes chosen run command and seeds only the bin feature", async () => {
   await withTempDir(async (dir) => {
     const repo = makeFixtureRepo("mixed", join(dir, "repo"));
     const env = envFor(dir);
@@ -275,7 +275,7 @@ test("Story 16: mixed fixture --surface node-cli writes chosen run command and s
     assert.equal(result.code, 0, result.stdout + result.stderr);
     const data = parseJsonObject(result.stdout).data as Record<string, unknown>;
     assert.equal(data.surface, "node-cli");
-    assert.deepEqual(data.features, ["ping", "help", "mixed"]);
+    assert.deepEqual(data.features, ["mixed"]);
     assert.deepEqual(data.config, {
       driver: { name: "omp-verify", version: "0.1.0" },
       surface: "node-cli",
@@ -290,9 +290,11 @@ test("Story 16: mixed fixture --surface node-cli writes chosen run command and s
     });
 
     const featuresDir = join(repo, ".omp", "skills", "verify", "features");
-    for (const file of ["README.md", "ping.md", "help.md", "mixed.md"]) {
-      assert.ok(existsSync(join(featuresDir, file)), `${file} exists`);
-    }
+    assert.deepEqual(readdirSync(featuresDir).sort(), ["README.md", "mixed.md"]);
+    const index = readFileSync(join(featuresDir, "README.md"), "utf8");
+    assert.ok(index.includes("- [mixed](mixed.md)"), index);
+    assert.equal(index.includes("ping.md"), false, index);
+    assert.equal(index.includes("help.md"), false, index);
     const mixed = parseFeatureFile(
       "mixed.md",
       readFileSync(join(featuresDir, "mixed.md"), "utf8"),
@@ -588,50 +590,6 @@ test("Story 18: seeded feature steps match each candidate kind template", async 
             gotcha:
               "Seeded by omp-verify init from `ext/main.ts:4`; refine after the first live drive.",
           },
-          "help.md": {
-            step1Argv: [
-              "omp-verify",
-              "omp",
-              "prompt",
-              "--run",
-              "<run-id>",
-              "--",
-              "Read skill://help and follow it for one minimal example, then reply done.",
-            ],
-            step2Argv: [
-              "omp-verify",
-              "omp",
-              "tools",
-              "--run",
-              "<run-id>",
-              "--expect-called",
-              "read",
-              "--expect-args",
-              '{"path":"skill://help"}',
-            ],
-            result1: "exit 0; `data.status` is `completed`",
-            result2:
-              'exit 0; assertion `tools: called read with {"path":"skill://help"}` passed',
-            gotcha:
-              "Seeded by omp-verify init from `skills/help/SKILL.md:2`; refine after the first live drive.",
-          },
-          "mixed.md": {
-            step1Argv: [
-              "omp-verify",
-              "cli",
-              "run",
-              "--expect-exit",
-              "0",
-              "--",
-              "mixed",
-              "--help",
-            ],
-            step2Argv: ["omp-verify", "evidence", "--run", "<run-id>"],
-            result1: "exit 0; `data.exitCode` is 0 and `data.stdout` is non-empty",
-            result2: "exit 0; `data.summary.passed` is true",
-            gotcha:
-              "Assumes `mixed --help` exits 0; if it does not, the journey fails here (never weaken it).",
-          },
         },
       },
       {
@@ -665,6 +623,11 @@ test("Story 18: seeded feature steps match each candidate kind template", async 
       const init = await spawnCli(["init"], { cwd: repo, env });
       assert.equal(init.code, 0, `${check.kind}: ${init.stdout}${init.stderr}`);
       const featuresDir = join(repo, ".omp", "skills", "verify", "features");
+      assert.deepEqual(
+        readdirSync(featuresDir).sort(),
+        ["README.md", ...Object.keys(check.files)].sort(),
+        `${check.kind} seeded files`,
+      );
       for (const [file, expected] of Object.entries(check.files)) {
         const parsed = parseFeatureFile(
           file,
@@ -679,13 +642,6 @@ test("Story 18: seeded feature steps match each candidate kind template", async 
         assert.ok(gotchas.includes(expected.gotcha), `${check.kind}/${file}: ${gotchas}`);
         if (expected.noPathGotcha) {
           assert.equal(gotchas.includes("installed on PATH"), false, `${check.kind}/${file}`);
-        } else if (file === "mixed.md") {
-          assert.ok(
-            gotchas.includes(
-              "Assumes `mixed` is installed on PATH; if it is not, the journey fails here (never weaken it).",
-            ),
-            `${check.kind}/${file}`,
-          );
         }
       }
     }
@@ -934,6 +890,41 @@ test("Story 16: zero feature candidates under --dry-run exits 1 map-empty and wr
     assert.deepEqual(data.features, []);
     assert.equal(mapCheckOk(data.mapCheck), false);
     assert.deepEqual(snapshotTree(repo), before);
+  });
+});
+
+test("Story 16: zero candidates matching the chosen surface exits 1 map-empty and seeds only README", async () => {
+  await withTempDir(async (dir) => {
+    const repo = makeZeroCandidateRepo(join(dir, "repo"));
+    mkdirSync(join(repo, "bin"), { recursive: true });
+    writeFileSync(join(repo, "bin", "mixed.mjs"), 'console.log("mixed");\n');
+    writeFileSync(
+      join(repo, "package.json"),
+      `${JSON.stringify(
+        {
+          name: "zero-ext",
+          omp: { extensions: ["./src/ext.ts"] },
+          bin: { mixed: "bin/mixed.mjs" },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const env = envFor(dir);
+    const result = await spawnCli(["init", "--surface", "omp-extension"], {
+      cwd: repo,
+      env,
+    });
+    assert.equal(result.code, 1, result.stdout + result.stderr);
+    const body = parseJsonObject(result.stdout);
+    const error = body.error as Record<string, unknown>;
+    assert.equal(error.code, "check_failed");
+    assert.ok((error.message as string).includes("map-empty"), error.message as string);
+    const data = error.context as Record<string, unknown>;
+    assert.equal(data.surface, "omp-extension");
+    assert.deepEqual(data.features, []);
+    const featuresDir = join(repo, ".omp", "skills", "verify", "features");
+    assert.deepEqual(readdirSync(featuresDir), ["README.md"]);
   });
 });
 
