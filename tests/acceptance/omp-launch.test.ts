@@ -115,6 +115,7 @@ test("Story 1: omp launch returns protocolVersion 2 with isolated omp argv and e
     "runDir",
     "runId",
     "scratchDir",
+    "skills",
     "socket",
     "unexpected",
   ]);
