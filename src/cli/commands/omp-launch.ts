@@ -9,7 +9,7 @@ import { newRunId } from "../../core/run-id.ts";
 import {
   createRun,
   runRoot,
-  writeRunState,
+  updateRunState,
   type RunState,
 } from "../../core/run-store.ts";
 import { resolveCaps } from "../../drivers/omp/caps.ts";
@@ -345,10 +345,7 @@ async function launchTmuxLane(
   if (identity.alive) {
     pidEntry.startTime = identity.startTime;
   }
-  state.profile = profile;
-  state.tmux = target;
-  state.pids.push(pidEntry);
-  state.omp = {
+  const ompState: NonNullable<RunState["omp"]> = {
     lane: "tmux",
     bin: ompBin,
     version: ompVersion,
@@ -359,7 +356,17 @@ async function launchTmuxLane(
     skills: skillCopies,
     caps,
   };
-  writeRunState(root, state);
+  const written = updateRunState(root, runId, (current) => ({
+    ...current,
+    profile,
+    tmux: target,
+    pids: [...current.pids, pidEntry],
+    omp: ompState,
+  }));
+  state.profile = written.profile;
+  state.tmux = written.tmux;
+  state.pids = written.pids;
+  state.omp = written.omp;
   await recordEvent(root, state, { type: "skills", skills: skillCopies });
 
   return {
@@ -375,14 +382,17 @@ async function launchTmuxLane(
   };
 }
 
-function addRecordedPid(state: RunState, pid: number, role: string): void {
+function recordedPidEntry(
+  pid: number,
+  role: string,
+): RunState["pids"][number] {
   const identity = procIdentity(pid);
-  state.pids.push({
+  return {
     pid,
     pgid: pid,
     role,
     ...(identity.alive ? { startTime: identity.startTime } : {}),
-  });
+  };
 }
 
 async function terminateProcessGroups(pids: number[]): Promise<void> {
@@ -588,8 +598,12 @@ register({
     const profile = join(profilesDir, profileName(runId));
 
     const state = createRun(root, "omp", runId);
-    state.profile = profile;
-    writeRunState(root, state);
+    const withProfile = updateRunState(root, runId, (current) => ({
+      ...current,
+      profile,
+    }));
+    state.profile = withProfile.profile;
+    state.pids = withProfile.pids;
 
     const scratchDir = state.scratchDir;
     const skillCopies = copySkillsForRun(skillSpecs, scratchDir, runId);
@@ -624,8 +638,12 @@ register({
         "omp-verify doctor",
       );
     }
-    addRecordedPid(state, hostPid, "host");
-    writeRunState(root, state);
+    const hostEntry = recordedPidEntry(hostPid, "host");
+    const withHost = updateRunState(root, runId, (current) => ({
+      ...current,
+      pids: [...current.pids, hostEntry],
+    }));
+    state.pids = withHost.pids;
 
     const startupTimeoutSec = startupTimeoutOpt;
     const startedAt = Date.now();
@@ -655,7 +673,7 @@ register({
                   "omp-verify doctor",
                 );
               }
-              addRecordedPid(state, ompPid, "omp");
+              const ompEntry = recordedPidEntry(ompPid, "omp");
               const status = extensionStatus(
                 extensionSpecs,
                 startupExtensionErrors(state.evidenceDir),
@@ -814,7 +832,7 @@ register({
                 thinkingLevel: choice.thinkingLevel,
                 source: choice.source,
               };
-              state.omp = {
+              const ompState: NonNullable<RunState["omp"]> = {
                 lane: "rpc",
                 bin: ompBin,
                 version: ompVersion,
@@ -826,7 +844,13 @@ register({
                 caps,
                 model,
               };
-              writeRunState(root, state);
+              const withOmp = updateRunState(root, runId, (current) => ({
+                ...current,
+                pids: [...current.pids, ompEntry],
+                omp: ompState,
+              }));
+              state.pids = withOmp.pids;
+              state.omp = withOmp.omp;
               const extensionsRecord = await hostRequest(socketPath, {
                 op: "record",
                 event: {

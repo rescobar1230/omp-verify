@@ -8,7 +8,7 @@ import { VerifyError } from "../../core/errors.ts";
 import { appendEvent, writeSummary, type Summary } from "../../core/evidence.ts";
 import { diff, snapshot, type Manifest } from "../../core/file-manifest.ts";
 import { newRunId } from "../../core/run-id.ts";
-import { createRun, readRun, runRoot, writeRunState, type RunState } from "../../core/run-store.ts";
+import { createRun, runRoot, updateRunState, type RunState } from "../../core/run-store.ts";
 import { procIdentity } from "../process/proc-identity.ts";
 import { assertCommandFound, buildPtyCommand, findScript } from "./pty.ts";
 
@@ -267,9 +267,10 @@ export async function runCliCommand(input: CliRunInput, ctx: CommandContext): Pr
           role: "command",
           startTime: identity.startTime,
         };
-        const current = readRun(root, runId);
-        current.pids.push(entry);
-        writeRunState(root, current);
+        updateRunState(root, runId, (current) => ({
+          ...current,
+          pids: [...current.pids, entry],
+        }));
         commandEntry.entry = entry;
       },
     });
@@ -286,17 +287,18 @@ export async function runCliCommand(input: CliRunInput, ctx: CommandContext): Pr
   }
   const recorded = commandEntry.entry;
   if (recorded !== null) {
-    const current = readRun(root, runId);
-    current.pids = current.pids.filter(
-      (entry) =>
-        !(
-          entry.pid === recorded.pid &&
-          entry.pgid === recorded.pgid &&
-          entry.role === recorded.role &&
-          entry.startTime === recorded.startTime
-        ),
-    );
-    writeRunState(root, current);
+    updateRunState(root, runId, (current) => ({
+      ...current,
+      pids: current.pids.filter(
+        (entry) =>
+          !(
+            entry.pid === recorded.pid &&
+            entry.pgid === recorded.pgid &&
+            entry.role === recorded.role &&
+            entry.startTime === recorded.startTime
+          ),
+      ),
+    }));
   }
   const durationMs = Date.now() - startedMs;
   const endedAt = new Date().toISOString();
