@@ -139,6 +139,10 @@ test("Story 16: init on omp-extension writes pinned config, SKILL.md and seeded 
     const index = readFileSync(join(skillDir, "features", "README.md"), "utf8");
     assert.ok(index.startsWith("# "), index);
     assert.ok(index.includes("Driving conventions"), index);
+    assert.ok(
+      index.includes("Feature-file grammar: `omp-verify map check --help`."),
+      index,
+    );
     assert.ok(index.includes("- [shout](shout.md)"), index);
 
     const featureText = readFileSync(join(skillDir, "features", "shout.md"), "utf8");

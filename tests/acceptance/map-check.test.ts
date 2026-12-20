@@ -9,7 +9,9 @@ import {
   withTempDir,
   writeConfig,
 } from "../helpers.ts";
+import type { MapRule } from "../../src/core/feature-map.ts";
 import {
+  INVALID_MAPS,
   VALID_FAREWELL_CLI,
   VALID_GREETING_CLI,
   VALID_MAP,
@@ -613,5 +615,56 @@ test("Story 18: map check orders context problems index first then features by f
       featureError.fix,
       `${featureFirstDir}/alpha.md:1: ${featureContext.features[0]?.problems[0]?.message}`,
     );
+  });
+});
+
+test("Story 15/18: every MapRule fixture is reported by map check and tagged in map check --help notes", async () => {
+  await withTempDir(async (dir) => {
+    const repo = makeTempGitRepo(join(dir, "repo"));
+    const help = await spawnCli(["map", "check", "--help"], {
+      cwd: repo,
+      env: testEnv(dir),
+    });
+    assert.equal(help.code, 0, help.stderr);
+    const helpData = parseJsonObject(help.stdout).data as Record<string, unknown>;
+    const notes = helpData.notes;
+    assert.ok(
+      Array.isArray(notes) && notes.length > 0,
+      "map check --help data.notes must be a non-empty array",
+    );
+    const noteLines = notes.filter((line): line is string => typeof line === "string");
+
+    for (const [rule, files] of Object.entries(INVALID_MAPS) as Array<
+      [MapRule, Record<string, string>]
+    >) {
+      const mapDir = join(dir, "rules", rule);
+      writeMap(mapDir, files);
+      const result = await spawnCli(["map", "check", "--map", mapDir], {
+        cwd: repo,
+        env: testEnv(dir),
+      });
+      assert.equal(result.code, 1, `${rule}: ${result.stdout} ${result.stderr}`);
+      const body = parseJsonObject(result.stdout);
+      const error = body.error as Record<string, unknown>;
+      assert.equal(error.code, "check_failed", rule);
+      const context = error.context as {
+        index: { problems: Array<{ rule: string }> };
+        features: Array<{ problems: Array<{ rule: string }> }>;
+      };
+      const reported = new Set<string>([
+        ...context.index.problems.map((problem) => problem.rule),
+        ...context.features.flatMap((feature) =>
+          feature.problems.map((problem) => problem.rule),
+        ),
+      ]);
+      assert.ok(
+        reported.has(rule),
+        `${rule}: fixture did not report ${rule}; reported [${[...reported].join(", ")}]`,
+      );
+      assert.ok(
+        noteLines.some((line) => line.includes(`(${rule})`)),
+        `${rule}: map check --help notes have no line tagged (${rule})`,
+      );
+    }
   });
 });
