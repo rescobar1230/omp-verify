@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { CommandContext } from "../../cli/registry.ts";
-import { scrubEnv } from "../../core/env-allowlist.ts";
+import { SCRATCH_BOUND_ENV, scrubEnv } from "../../core/env-allowlist.ts";
 import { VerifyError } from "../../core/errors.ts";
 import { appendEvent, writeSummary, type Summary } from "../../core/evidence.ts";
 import { diff, snapshot } from "../../core/file-manifest.ts";
@@ -42,9 +42,29 @@ function parseEnvPairs(pairs: string[]): Record<string, string> {
         "omp-verify cli run --help",
       );
     }
-    set[pair.slice(0, equalsIndex)] = pair.slice(equalsIndex + 1);
+    const name = pair.slice(0, equalsIndex);
+    if (SCRATCH_BOUND_ENV.includes(name)) {
+      throw new VerifyError(
+        "usage",
+        `Option --env must not set ${name}: it always points into the run's scratch directory`,
+        "omp-verify cli run --help",
+      );
+    }
+    set[name] = pair.slice(equalsIndex + 1);
   }
   return set;
+}
+
+function validatePassEnv(passEnv: string[]): void {
+  for (const name of passEnv) {
+    if (SCRATCH_BOUND_ENV.includes(name)) {
+      throw new VerifyError(
+        "usage",
+        `Option --pass-env must not pass ${name}: it always points into the run's scratch directory`,
+        "omp-verify cli run --help",
+      );
+    }
+  }
 }
 
 function validateInput(input: CliRunInput): void {
@@ -155,6 +175,8 @@ function spawnChild(
 
 export async function runCliCommand(input: CliRunInput, ctx: CommandContext): Promise<unknown> {
   validateInput(input);
+  const envSet = parseEnvPairs(input.env);
+  validatePassEnv(input.passEnv);
   const command = input.command;
   const root = runRoot(ctx.env);
   const runId = newRunId(new Date(), () => randomBytes(3).toString("hex"));
@@ -171,7 +193,7 @@ export async function runCliCommand(input: CliRunInput, ctx: CommandContext): Pr
     home: scratchDir,
     tmpdir: scratchDir,
     pass: input.passEnv,
-    set: parseEnvPairs(input.env),
+    set: envSet,
   });
 
   const before = snapshot(scratchDir);
@@ -188,7 +210,7 @@ export async function runCliCommand(input: CliRunInput, ctx: CommandContext): Pr
   let file: string;
   let args: string[];
   if (input.pty) {
-    const scriptPath = findScript(childEnv.PATH, ctx.cwd);
+    const scriptPath = findScript(childEnv.PATH, scratchDir);
     const resolved = assertCommandFound(command, childEnv.PATH, scratchDir);
     file = scriptPath;
     args = ["-qfec", buildPtyCommand([resolved, ...command.slice(1)]), "/dev/null"];

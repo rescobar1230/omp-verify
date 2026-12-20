@@ -15,6 +15,16 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { VerifyError } from "./errors.ts";
 
+export function isValidRunId(runId: string): boolean {
+  return (
+    runId.length > 0 &&
+    runId !== "." &&
+    runId !== ".." &&
+    !runId.includes("/") &&
+    !runId.includes("\\")
+  );
+}
+
 export interface RunState {
   runId: string;
   kind: "cli" | "omp";
@@ -77,6 +87,13 @@ export function createRun(root: string, kind: RunState["kind"], runId: string): 
 }
 
 export function readRun(root: string, runId: string): RunState {
+  if (!isValidRunId(runId)) {
+    throw new VerifyError(
+      "precondition",
+      `Invalid run id: ${runId}`,
+      "omp-verify evidence --list",
+    );
+  }
   const path = join(root, "runs", runId, "state.json");
   if (!existsSync(path)) {
     throw new VerifyError(
@@ -85,12 +102,13 @@ export function readRun(root: string, runId: string): RunState {
       "omp-verify evidence --list",
     );
   }
+  let state: RunState;
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (typeof parsed !== "object" || parsed === null) {
       throw new Error("state is not an object");
     }
-    return parsed as RunState;
+    state = parsed as RunState;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new VerifyError(
@@ -99,6 +117,14 @@ export function readRun(root: string, runId: string): RunState {
       "omp-verify evidence --list",
     );
   }
+  if (state.runId !== runId) {
+    throw new VerifyError(
+      "precondition",
+      `Run state id mismatch: requested ${runId}, state.json has ${state.runId}`,
+      "omp-verify evidence --list",
+    );
+  }
+  return state;
 }
 
 export function writeRunState(root: string, state: RunState): void {

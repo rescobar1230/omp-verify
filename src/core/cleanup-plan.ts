@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { VerifyError } from "./errors.ts";
-import type { RunState } from "./run-store.ts";
+import { isValidRunId, type RunState } from "./run-store.ts";
 
 export interface CleanupPlan {
   kill: { pid: number; pgid: number; role: string }[];
@@ -45,13 +45,7 @@ export function buildPlan(state: RunState, runDir: string, profilesDir: string):
   const fixedEvidenceDir = canonicalPath(join(realRunDir, "evidence"));
   const expectedProfile = join(realProfilesDir, `omp-verify-${state.runId}`);
 
-  const validRunId =
-    state.runId.length > 0 &&
-    state.runId !== "." &&
-    state.runId !== ".." &&
-    !state.runId.includes("/") &&
-    !state.runId.includes("\\");
-  if (!validRunId) {
+  if (!isValidRunId(state.runId)) {
     throw new VerifyError(
       "precondition",
       `Refusing run state with invalid runId: ${state.runId}`,

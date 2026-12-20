@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   baseEnv,
@@ -176,6 +176,44 @@ test("Story 14: unknown option exits 2 with a usage error naming the token and n
       assert.equal(error.fix, fix);
       assert.equal(result.stdout.trim().split("\n").length, 1);
     }
+  });
+});
+
+test("Story 14: error envelope command is the resolved command path, never raw argv", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const repo = makeTempGitRepo(join(dir, "repo"));
+    writeFileSync(
+      join(repo, "cfg.json"),
+      JSON.stringify({ driver: { name: "omp-verify", version: "0.1.0" } }),
+    );
+    const env = baseEnv(home);
+
+    const group = await spawnCli(["--config", "cfg.json", "doctor"], {
+      cwd: repo,
+      env,
+    });
+    assert.equal(group.code, 2, group.stdout + group.stderr);
+    const groupBody = parseJsonObject(group.stdout);
+    assert.equal(groupBody.ok, false);
+    assert.equal(groupBody.command, "doctor");
+
+    const unknownOption = await spawnCli(["cli", "run", "--bogus"], {
+      cwd: repo,
+      env,
+    });
+    assert.equal(unknownOption.code, 2, unknownOption.stdout + unknownOption.stderr);
+    const unknownBody = parseJsonObject(unknownOption.stdout);
+    assert.equal(unknownBody.ok, false);
+    assert.equal(unknownBody.command, "cli run");
+
+    const topOption = await spawnCli(["--bogus"], { cwd: repo, env });
+    assert.equal(topOption.code, 2, topOption.stdout + topOption.stderr);
+    assert.equal(parseJsonObject(topOption.stdout).command, "omp-verify");
+
+    const groupOption = await spawnCli(["doctor", "--bogus"], { cwd: repo, env });
+    assert.equal(groupOption.code, 2, groupOption.stdout + groupOption.stderr);
+    assert.equal(parseJsonObject(groupOption.stdout).command, "doctor");
   });
 });
 

@@ -7,7 +7,7 @@ import {
   type CleanupPorts,
 } from "../../core/cleanup-plan.ts";
 import { VerifyError } from "../../core/errors.ts";
-import { readRun, runRoot, writeRunState } from "../../core/run-store.ts";
+import { isValidRunId, readRun, runRoot, writeRunState } from "../../core/run-store.ts";
 import { register } from "../registry.ts";
 
 const NOT_SUPPORTED = "process cleanup is not supported in this driver version";
@@ -42,13 +42,7 @@ register({
         "omp-verify evidence --list",
       );
     }
-    if (
-      runId.length === 0 ||
-      runId === "." ||
-      runId === ".." ||
-      runId.includes("/") ||
-      runId.includes("\\")
-    ) {
+    if (!isValidRunId(runId)) {
       throw new VerifyError(
         "usage",
         `Invalid run id: ${runId}`,
@@ -58,13 +52,6 @@ register({
     const dryRun = args.options["--dry-run"] === true;
     const root = runRoot(ctx.env);
     const state = readRun(root, runId);
-    if (state.runId !== runId) {
-      throw new VerifyError(
-        "precondition",
-        `Run state id mismatch: requested ${runId}, state.json has ${state.runId}`,
-        "omp-verify evidence --list",
-      );
-    }
     const configuredProfilesDir = ctx.env.OMP_VERIFY_PROFILES_DIR;
     const profilesDir =
       configuredProfilesDir !== undefined && configuredProfilesDir.length > 0

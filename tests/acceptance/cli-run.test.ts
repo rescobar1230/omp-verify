@@ -192,6 +192,40 @@ test("Story 10: cli run scrubs the child environment to the allowlist plus reque
   });
 });
 
+test("Story 10: cli run refuses --env and --pass-env overrides of HOME and TMPDIR before creating a run", async () => {
+  await withTempDir(async (dir) => {
+    const { home, caller } = await setupDir(dir);
+    const env = { ...baseEnv(home), HOME: "/caller/home", TMPDIR: "/caller/tmp" };
+    const cases: Array<{ option: string; value: string; name: string }> = [
+      { option: "--env", value: "HOME=/tmp/escape", name: "HOME" },
+      { option: "--env", value: "TMPDIR=/tmp/escape", name: "TMPDIR" },
+      { option: "--pass-env", value: "HOME", name: "HOME" },
+      { option: "--pass-env", value: "TMPDIR", name: "TMPDIR" },
+    ];
+    for (const { option, value, name } of cases) {
+      const result = await spawnCli(
+        ["cli", "run", option, value, "--", "sh", "-c", "echo should-not-run"],
+        { cwd: caller, env },
+      );
+      assert.equal(
+        result.code,
+        2,
+        `${option} ${value}: ${result.stdout}${result.stderr}`,
+      );
+      const body = parseJsonObject(result.stdout);
+      assert.equal(body.ok, false);
+      assert.equal(body.command, "cli run");
+      const error = body.error as Record<string, unknown>;
+      assert.equal(error.code, "usage");
+      assert.ok(String(error.message).includes(name), String(error.message));
+      assert.equal(error.fix, "omp-verify cli run --help");
+      assert.ok(!result.stdout.includes("should-not-run"));
+      assert.ok(!existsSync(join(home, "runs")), `no run dir for ${option} ${value}`);
+      assert.deepEqual(readdirSync(caller), []);
+    }
+  });
+});
+
 test("Story 10: cli run --timeout kills a long command and fails with check_failed", async () => {
   await withTempDir(async (dir) => {
     const { home, caller } = await setupDir(dir);
@@ -425,6 +459,38 @@ test("Story 10: cli run --timeout SIGKILLs TERM-ignoring descendants even after 
       }
     }
     assert.equal(alive, false, `descendant pid ${pid} survived the timeout`);
+  });
+});
+
+test("Story 10: cli run --pty resolves script against scratch, not the caller cwd", async () => {
+  await withTempDir(async (dir) => {
+    const { home, caller } = await setupDir(dir);
+    mkdirSync(join(caller, "bin"), { recursive: true });
+    const poison = join(caller, "bin", "script");
+    writeFileSync(poison, "#!/bin/sh\necho caller-script\n");
+    chmodSync(poison, 0o755);
+    const realPath = process.env.PATH ?? "";
+
+    const result = await spawnCli(
+      [
+        "cli",
+        "run",
+        "--pty",
+        "--env",
+        `PATH=bin:${realPath}`,
+        "--",
+        "sh",
+        "-c",
+        "printf ok",
+      ],
+      { cwd: caller, env: baseEnv(home) },
+    );
+    assert.equal(result.code, 0, result.stderr);
+    const body = parseJsonObject(result.stdout);
+    assert.equal(body.ok, true);
+    const data = body.data as unknown as RunData;
+    assert.equal(data.stdout.trim(), "ok");
+    assert.equal(data.stderr, "");
   });
 });
 
