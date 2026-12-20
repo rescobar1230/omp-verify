@@ -9,7 +9,7 @@ export interface CleanupPlan {
   remove: string[];
 }
 
-function canonicalPath(target: string): string {
+export function canonicalPath(target: string): string {
   let current = resolve(target);
   const rest: string[] = [];
   while (!existsSync(current)) {

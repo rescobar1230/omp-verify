@@ -20,6 +20,7 @@ export interface CommandContext {
   cwd: string;
   env: NodeJS.ProcessEnv;
   config: RepoConfig | null;
+  configPath: string | null;
   version: string;
 }
 

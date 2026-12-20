@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { VerifyError } from "../../core/errors.ts";
 import { newRunId } from "../../core/run-id.ts";
@@ -11,10 +12,11 @@ import {
   writeRunState,
   type RunState,
 } from "../../core/run-store.ts";
+import { extensionStatus, resolveExtensions } from "../../drivers/omp/extensions.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
 import { ompArgs, profileName } from "../../drivers/omp/isolation.ts";
 import { resolveOmpBin } from "../../drivers/omp/omp-bin.ts";
-import { recordEvent } from "../../drivers/omp/record.ts";
+import { readEvents, recordEvent } from "../../drivers/omp/record.ts";
 import { procIdentity } from "../../drivers/process/proc-identity.ts";
 import { register } from "../registry.ts";
 
@@ -112,6 +114,59 @@ function checkOmpVersion(
   return promise;
 }
 
+function repoRootFor(configPath: string): string {
+  const fallback = dirname(configPath);
+  let current = fallback;
+  while (true) {
+    if (existsSync(join(current, ".omp"))) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return fallback;
+    }
+    current = parent;
+  }
+}
+
+function startupExtensionErrors(
+  evidenceDir: string,
+): { extensionPath: string; error: string }[] {
+  const frames: Record<string, unknown>[] = [];
+  for (const event of readEvents(evidenceDir)) {
+    if (event.type !== "rpc_out") {
+      continue;
+    }
+    const frame = event.frame;
+    if (typeof frame === "object" && frame !== null && !Array.isArray(frame)) {
+      frames.push(frame as Record<string, unknown>);
+    }
+  }
+  const readyIndex = frames.findIndex((frame) => frame.type === "ready");
+  if (readyIndex === -1) {
+    return [];
+  }
+  const negotiateIndex = frames.findIndex(
+    (frame, index) =>
+      index > readyIndex &&
+      frame.type === "response" &&
+      frame.command === "negotiate_protocol",
+  );
+  const end = negotiateIndex === -1 ? frames.length : negotiateIndex + 1;
+  const errors: { extensionPath: string; error: string }[] = [];
+  for (const frame of frames.slice(readyIndex + 1, end)) {
+    if (frame.type !== "extension_error") {
+      continue;
+    }
+    errors.push({
+      extensionPath:
+        typeof frame.extensionPath === "string" ? frame.extensionPath : "",
+      error: typeof frame.error === "string" ? frame.error : "",
+    });
+  }
+  return errors;
+}
+
 function addRecordedPid(state: RunState, pid: number, role: string): void {
   const identity = procIdentity(pid);
   state.pids.push({
@@ -161,6 +216,13 @@ register({
       description: "Path to the omp executable (defaults to OMP_VERIFY_OMP_BIN, then omp on PATH)",
     },
     {
+      name: "--extension",
+      type: "string[]",
+      default: [],
+      description:
+        "Extension directory or file to load into the isolated omp (repeatable; relative paths resolve against the working directory)",
+    },
+    {
       name: "--max-cost",
       type: "number",
       default: null,
@@ -180,6 +242,7 @@ register({
     },
   ],
   examples: [
+    "omp-verify omp launch --extension ./my-extension",
     "omp-verify omp launch --omp-bin /path/to/omp",
     "omp-verify omp launch --max-cost 0.25 --max-time 120 --startup-timeout 10",
   ],
@@ -197,6 +260,24 @@ register({
       );
     }
 
+    const rawExtensions = args.options["--extension"];
+    const extensionOptions = Array.isArray(rawExtensions)
+      ? rawExtensions.filter((value): value is string => typeof value === "string")
+      : [];
+    const configExtensionInput =
+      ctx.config !== null && ctx.configPath !== null
+        ? {
+            paths: ctx.config.launch?.extensions ?? [],
+            repoRoot: repoRootFor(ctx.configPath),
+            configPath: ctx.configPath,
+          }
+        : null;
+    const extensionSpecs = resolveExtensions({
+      options: extensionOptions,
+      cwd: ctx.cwd,
+      config: configExtensionInput,
+    });
+
     const ompBinOption =
       typeof args.options["--omp-bin"] === "string" ? args.options["--omp-bin"] : null;
     const ompBin = resolveOmpBin(ompBinOption, ctx.env);
@@ -212,7 +293,7 @@ register({
         : 30;
     const maxCostUsd = maxCostOpt ?? ctx.config?.launch?.maxCostUsd ?? 0.5;
     const maxTimeSec = maxTimeOpt ?? ctx.config?.launch?.maxTimeSec ?? 600;
-    const extensions = ctx.config?.launch?.extensions ?? [];
+    const extensions = extensionSpecs.map((spec) => spec.path);
     const configuredProfilesDir = ctx.env.OMP_VERIFY_PROFILES_DIR;
     const profilesDir =
       configuredProfilesDir !== undefined && configuredProfilesDir.length > 0
@@ -284,6 +365,10 @@ register({
                 );
               }
               addRecordedPid(state, ompPid, "omp");
+              const status = extensionStatus(
+                extensionSpecs,
+                startupExtensionErrors(state.evidenceDir),
+              );
               state.omp = {
                 lane: "rpc",
                 bin: ompBin,
@@ -291,9 +376,24 @@ register({
                 args: ompArguments,
                 profileName: profileName(runId),
                 socket: socketPath,
-                extensions,
+                extensions: status.extensions,
               };
               writeRunState(root, state);
+              const extensionsRecord = await hostRequest(socketPath, {
+                op: "record",
+                event: {
+                  type: "extensions",
+                  extensions: status.extensions,
+                  unexpected: status.unexpected,
+                },
+              });
+              if (!extensionsRecord.ok) {
+                throw new VerifyError(
+                  "precondition",
+                  `Run host failed to record extension status: ${extensionsRecord.message}`,
+                  "omp-verify doctor",
+                );
+              }
               return {
                 runId,
                 runDir,
@@ -309,6 +409,8 @@ register({
                 })),
                 ompArgs: ompArguments,
                 protocolVersion: 2,
+                extensions: status.extensions,
+                unexpected: status.unexpected,
               };
             }
             if (status.state === "exited" && status.ready !== true) {

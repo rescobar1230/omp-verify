@@ -328,13 +328,14 @@ async function main(state: CliState): Promise<void> {
     resolved.spec.path[0] === "version";
 
   let config: RepoConfig | null = null;
+  let resolvedConfigPath: string | null = null;
   if (!isVersion) {
     const rawConfig = parsed.values.get("--config");
     const explicitConfig = typeof rawConfig === "string" ? rawConfig : undefined;
-    const configPath = findConfig(process.cwd(), explicitConfig);
-    if (configPath !== null) {
-      config = loadConfig(configPath);
-      checkPin(config, version, configPath);
+    resolvedConfigPath = findConfig(process.cwd(), explicitConfig);
+    if (resolvedConfigPath !== null) {
+      config = loadConfig(resolvedConfigPath);
+      checkPin(config, version, resolvedConfigPath);
     }
   }
 
@@ -350,6 +351,7 @@ async function main(state: CliState): Promise<void> {
       cwd: process.cwd(),
       env: process.env,
       config,
+      configPath: resolvedConfigPath,
       version,
     });
     writeEnvelope(process.stdout, {
