@@ -41,6 +41,7 @@ export interface RunState {
   runId: string;
   kind: "cli" | "omp";
   createdAt: string;
+  proofId?: string;
   scratchDir: string;
   evidenceDir: string;
   pids: { pid: number; pgid: number; role: string; startTime?: string }[];
@@ -54,6 +55,7 @@ export interface RunState {
     profileName: string;
     socket: string | null;
     extensions: ExtensionStatus[];
+    skills?: { path: string; source: "config" | "option"; name: string; copiedTo: string }[];
     caps?: Caps;
     model?: {
       provider: string;
@@ -100,10 +102,12 @@ export function createRun(root: string, kind: RunState["kind"], runId: string): 
   const evidenceDir = join(runDir, "evidence");
   mkdirSync(scratchDir, { recursive: true });
   mkdirSync(evidenceDir, { recursive: true });
+  const proofId = process.env.OMP_VERIFY_PROOF_ID;
   const state: RunState = {
     runId,
     kind,
     createdAt: new Date().toISOString(),
+    ...(proofId !== undefined && proofId.length > 0 ? { proofId } : {}),
     scratchDir,
     evidenceDir,
     pids: [],

@@ -42,6 +42,10 @@ export const GROUPS: GroupEntry[] = [
   { name: "doctor", summary: "Check host prerequisites and loaded extensions." },
   { name: "evidence", summary: "Print a run's evidence path and summary." },
   { name: "cleanup", summary: "Remove a run's scratch and recorded processes; keep its evidence" },
+  { name: "detect", summary: "Inspect a repo and report its surface, run command, harnesses and feature candidates." },
+  { name: "init", summary: "Write a repo's verify skill: pinned config, SKILL.md and a seeded feature map." },
+  { name: "map", summary: "Check a repo's feature map against the feature-map contract." },
+  { name: "proof", summary: "Prove a repo's verify skill end to end and record the proof in its config." },
   { name: "version", summary: "Print the omp-verify driver version." },
 ];
 

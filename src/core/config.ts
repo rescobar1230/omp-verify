@@ -1,24 +1,34 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { SurfaceKind } from "./detect.ts";
 import { VerifyError } from "./errors.ts";
 
 const CONFIG_RELATIVE_PATH = join(".omp", "skills", "verify", "config.json");
 
+export interface Proven {
+  runId: string;
+  runIds: string[];
+  feature: string;
+  at: string;
+  driverVersion: string;
+}
+
 export interface RepoConfig {
   driver: { name: "omp-verify"; version: string };
-  surface?: string;
+  surface?: SurfaceKind;
   launch?: {
     extensions?: string[];
+    skills?: string[];
     model?: string;
     thinking?: string;
     maxCostUsd?: number;
     maxTimeSec?: number;
   };
   run?: { command: string[] };
-  proven?: { runId: string; at: string } | null;
+  proven?: Proven | null;
 }
 
-function gitRootFor(start: string): string | null {
+export function gitRootFor(start: string): string | null {
   let current = start;
   while (true) {
     if (existsSync(join(current, ".git"))) {

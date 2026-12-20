@@ -112,6 +112,86 @@ function errorCallScenario(): Record<string, unknown> {
   };
 }
 
+function bashToolCommandsScenario(toolCommands: unknown[]): Record<string, unknown> {
+  return {
+    version: "19.4.0",
+    ready: {},
+    responses: {
+      negotiate_protocol: { success: true, data: { protocolVersion: 2 } },
+      set_subagent_subscription: { success: true, data: null },
+      get_available_models: {
+        success: true,
+        data: {
+          models: [
+            {
+              provider: "anthropic",
+              id: "claude-haiku-4-5",
+              name: "Claude Haiku 4.5",
+              reasoning: true,
+            },
+          ],
+        },
+      },
+      set_model: { success: true, data: {} },
+      prompt: { success: true, data: null },
+    },
+    onPrompt: [
+      [
+        {
+          frame: {
+            type: "tool_execution_start",
+            toolCallId: "call_00_AXtEuJzbAgMKxHXaCfOa8696",
+            toolName: "bash",
+            args: { command: "shout hello" },
+          },
+        },
+        {
+          frame: {
+            type: "tool_execution_end",
+            toolCallId: "call_00_AXtEuJzbAgMKxHXaCfOa8696",
+            toolName: "bash",
+            result: {
+              content: [{ type: "text", text: "HELLO\n" }],
+              details: {
+                wallTimeNoticeEmitted: false,
+                timeoutSeconds: 30,
+                wallTimeMs: 43.74705999999969,
+                toolCommands,
+                trace: { v: 1, seq: 7, status: 0, script: "shout hello" },
+              },
+            },
+            isError: false,
+          },
+        },
+        {
+          frame: {
+            type: "agent_end",
+            isTerminal: true,
+            messages: [
+              {
+                role: "assistant",
+                content: [{ type: "text", text: "HELLO" }],
+              },
+            ],
+          },
+        },
+        {
+          frame: {
+            type: "prompt_result",
+            id: "{{id}}",
+            agentInvoked: true,
+            status: "completed",
+            sessionSettled: false,
+          },
+        },
+        { delayMs: 20 },
+        { frame: { type: "session_settled" } },
+      ],
+    ],
+    onStdinClose: { exitCode: 0 },
+  };
+}
+
 async function launchToolsRun(
   scenario: string | Record<string, unknown> = TOOLS_SCENARIO,
 ): Promise<{ home: string; cwd: string; env: NodeJS.ProcessEnv; runId: string; promptId: string }> {
@@ -496,6 +576,129 @@ test("Story 4: a call with isError true fails --expect-no-error naming the call 
   assert.deepEqual(context.assertions, [
     { name: "tools: no error", passed: false },
   ]);
+});
+
+test("D94: a bash tool-command dispatch counts as a tool call for expectations", async (t) => {
+  const run = await launchToolsRun(
+    bashToolCommandsScenario([
+      {
+        tool: "shout",
+        mode: "execute",
+        exitCode: 0,
+        args: { text: "hello" },
+        tier: "exec",
+      },
+    ]),
+  );
+  t.after(() => killRecorded(run.home));
+  const result = await spawnCli(
+    [
+      "omp",
+      "tools",
+      "--run",
+      run.runId,
+      "--expect-called",
+      "shout",
+      "--expect-args",
+      '{"text":"hello"}',
+      "--expect-no-error",
+    ],
+    { cwd: run.cwd, env: run.env },
+  );
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  const body = parseJsonObject(result.stdout);
+  assert.equal(body.ok, true);
+  const data = body.data as Record<string, unknown>;
+  assert.deepEqual(data.assertions, [
+    { name: 'tools: called shout with {"text":"hello"}', passed: true },
+    { name: "tools: no error", passed: true },
+  ]);
+  const calls = data.calls as Array<Record<string, unknown>>;
+  assert.equal(calls.length, 2);
+  assert.deepEqual(
+    calls.map((call) => call.name),
+    ["bash", "shout"],
+  );
+  const [bashCall, shoutCall] = calls;
+  assert.equal(bashCall?.toolCallId, "call_00_AXtEuJzbAgMKxHXaCfOa8696");
+  assert.equal(Object.hasOwn(bashCall as object, "via"), false);
+  assert.deepEqual(shoutCall, {
+    toolCallId: "call_00_AXtEuJzbAgMKxHXaCfOa8696#0",
+    name: "shout",
+    input: { text: "hello" },
+    result: null,
+    isError: false,
+    startedAt: bashCall?.startedAt,
+    endedAt: bashCall?.endedAt,
+    seq: bashCall?.seq,
+    promptId: bashCall?.promptId,
+    subagentId: null,
+    complete: true,
+    via: "bash",
+  });
+  assert.equal(shoutCall?.promptId, run.promptId);
+});
+
+test("D94: a bash tool-command entry with non-zero exitCode fails --expect-no-error", async (t) => {
+  const run = await launchToolsRun(
+    bashToolCommandsScenario([
+      { tool: "shout", mode: "execute", exitCode: 1, args: { text: "a" }, tier: "exec" },
+      { tool: "shout", mode: "execute", exitCode: 2, args: { text: "b" }, tier: "exec" },
+    ]),
+  );
+  t.after(() => killRecorded(run.home));
+  const result = await spawnCli(
+    [
+      "omp",
+      "tools",
+      "--run",
+      run.runId,
+      "--expect-called",
+      "shout",
+      "--expect-no-error",
+    ],
+    { cwd: run.cwd, env: run.env },
+  );
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  const body = parseJsonObject(result.stdout);
+  assert.equal(body.ok, false);
+  const error = body.error as Record<string, unknown>;
+  assert.equal(error.code, "check_failed");
+  const message = error.message as string;
+  assert.ok(message.includes("tools: no error"), message);
+  assert.ok(message.includes("call_00_AXtEuJzbAgMKxHXaCfOa8696#0"), message);
+  assert.ok(message.includes("call_00_AXtEuJzbAgMKxHXaCfOa8696#1"), message);
+});
+
+test("D94: a bash tool-command entry with mode help is not a tool call", async (t) => {
+  const run = await launchToolsRun(
+    bashToolCommandsScenario([
+      { tool: "shout", mode: "help", exitCode: 0, args: { text: "hello" }, tier: "exec" },
+    ]),
+  );
+  t.after(() => killRecorded(run.home));
+  const listed = await spawnCli(["omp", "tools", "--run", run.runId], {
+    cwd: run.cwd,
+    env: run.env,
+  });
+  assert.equal(listed.code, 0, listed.stdout + listed.stderr);
+  const listedCalls = (
+    parseJsonObject(listed.stdout).data as Record<string, unknown>
+  ).calls as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    listedCalls.map((call) => call.name),
+    ["bash"],
+  );
+  const result = await spawnCli(
+    ["omp", "tools", "--run", run.runId, "--expect-called", "shout"],
+    { cwd: run.cwd, env: run.env },
+  );
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  const body = parseJsonObject(result.stdout);
+  assert.equal(body.ok, false);
+  const error = body.error as Record<string, unknown>;
+  assert.equal(error.code, "check_failed");
+  assert.ok((error.message as string).includes("no call named shout"), error.message as string);
 });
 
 test("Story 11/4: expectations after omp stop record through the summary rebuild fallback", async (t) => {

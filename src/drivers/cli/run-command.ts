@@ -6,9 +6,10 @@ import type { CommandContext } from "../../cli/registry.ts";
 import { SCRATCH_BOUND_ENV, scrubEnv } from "../../core/env-allowlist.ts";
 import { VerifyError } from "../../core/errors.ts";
 import { appendEvent, writeSummary, type Summary } from "../../core/evidence.ts";
-import { diff, snapshot } from "../../core/file-manifest.ts";
+import { diff, snapshot, type Manifest } from "../../core/file-manifest.ts";
 import { newRunId } from "../../core/run-id.ts";
-import { createRun, runRoot } from "../../core/run-store.ts";
+import { createRun, readRun, runRoot, writeRunState, type RunState } from "../../core/run-store.ts";
+import { procIdentity } from "../process/proc-identity.ts";
 import { assertCommandFound, buildPtyCommand, findScript } from "./pty.ts";
 
 const COMMAND_FIX = "Check PATH or pass --pass-env PATH";
@@ -98,10 +99,26 @@ function copySeed(seed: string, scratchDir: string, callerCwd: string): void {
   }
 }
 
+function snapshotIfPresent(dir: string): Manifest {
+  try {
+    return snapshot(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return new Map();
+    }
+    throw error;
+  }
+}
+
 function spawnChild(
   file: string,
   args: string[],
-  opts: { cwd: string; env: Record<string, string>; timeoutMs: number },
+  opts: {
+    cwd: string;
+    env: Record<string, string>;
+    timeoutMs: number;
+    onSpawn: (pid: number) => void;
+  },
 ): Promise<ChildOutcome> {
   const { promise, resolve, reject } = Promise.withResolvers<ChildOutcome>();
   const child = spawn(file, args, {
@@ -139,6 +156,19 @@ function spawnChild(
     reject(error);
   });
   child.once("spawn", () => {
+    if (child.pid !== undefined) {
+      try {
+        opts.onSpawn(child.pid);
+      } catch (error) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // process group already gone
+        }
+        reject(error);
+        return;
+      }
+    }
     timeoutTimer = setTimeout(() => {
       timedOut = true;
       if (child.pid !== undefined) {
@@ -219,12 +249,29 @@ export async function runCliCommand(input: CliRunInput, ctx: CommandContext): Pr
     args = command.slice(1);
   }
 
+  const commandEntry: { entry: RunState["pids"][number] | null } = { entry: null };
   let outcome: ChildOutcome;
   try {
     outcome = await spawnChild(file, args, {
       cwd: scratchDir,
       env: childEnv,
       timeoutMs: input.timeoutSec * 1000,
+      onSpawn: (pid) => {
+        const identity = procIdentity(pid);
+        if (!identity.alive) {
+          return;
+        }
+        const entry: RunState["pids"][number] = {
+          pid,
+          pgid: pid,
+          role: "command",
+          startTime: identity.startTime,
+        };
+        const current = readRun(root, runId);
+        current.pids.push(entry);
+        writeRunState(root, current);
+        commandEntry.entry = entry;
+      },
     });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -237,9 +284,23 @@ export async function runCliCommand(input: CliRunInput, ctx: CommandContext): Pr
     }
     throw error;
   }
+  const recorded = commandEntry.entry;
+  if (recorded !== null) {
+    const current = readRun(root, runId);
+    current.pids = current.pids.filter(
+      (entry) =>
+        !(
+          entry.pid === recorded.pid &&
+          entry.pgid === recorded.pgid &&
+          entry.role === recorded.role &&
+          entry.startTime === recorded.startTime
+        ),
+    );
+    writeRunState(root, current);
+  }
   const durationMs = Date.now() - startedMs;
   const endedAt = new Date().toISOString();
-  const files = diff(before, snapshot(scratchDir));
+  const files = diff(before, snapshotIfPresent(scratchDir));
 
   appendEvent(evidenceDir, {
     type: "process_exit",
