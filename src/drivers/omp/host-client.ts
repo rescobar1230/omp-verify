@@ -2,13 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { basename, dirname, join } from "node:path";
 import type { ErrorCode } from "../../core/errors.ts";
+import type { UiAnswerEntry } from "./ui-answers.ts";
 
 export type HostRequest =
   | { op: "status" }
   | { op: "rpc"; command: Record<string, unknown>; timeoutMs?: number }
   | { op: "waitFrame"; match: { type: string; id?: string }; afterSeq: number; timeoutMs: number }
   | { op: "stop"; timeoutMs: number }
-  | { op: "record"; event: { type: string } & Record<string, unknown> };
+  | { op: "record"; event: { type: string } & Record<string, unknown> }
+  | { op: "setAnswers"; entries: UiAnswerEntry[] };
 
 export type HostResponse =
   | { ok: true; data: unknown }

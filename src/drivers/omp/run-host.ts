@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync, unlinkSync } from "node:fs";
-import { createServer, type Server } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendEvent, writeSummary, type Summary } from "../../core/evidence.ts";
@@ -11,6 +11,12 @@ import { FrameDecoder } from "./frame-decoder.ts";
 import type { HostResponse } from "./host-client.ts";
 import { ompEnv } from "./isolation.ts";
 import { readEvents } from "./record.ts";
+import {
+  DIALOG_METHODS,
+  parseAnswerEntries,
+  pickAnswer,
+  type UiAnswerEntry,
+} from "./ui-answers.ts";
 
 export interface RunHostOptions {
   root: string;
@@ -99,6 +105,10 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
   let stopPending = false;
   let shuttingDown = false;
   let server: Server | null = null;
+  const connections = new Set<Socket>();
+  let answers: UiAnswerEntry[] = [];
+  let usedAnswers = new Set<number>();
+  let inFlightPromptId: string | null = null;
   let rpcCounter = 0;
   let pendingRpc = new Map<string, PendingRpc>();
   let exitWaiters = new Set<(info: OmpExitInfo) => void>();
@@ -152,6 +162,10 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
         // Server already closed.
       }
     }
+    for (const connection of connections) {
+      connection.destroy();
+    }
+    connections.clear();
     try {
       unlinkSync(socketPath);
     } catch {
@@ -188,22 +202,25 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
     }
   }
 
-  function sendCommand(
+  interface SendCommandResult {
+    frame: Record<string, unknown>;
+    commandSeq: number;
+  }
+
+  async function sendCommand(
     command: Record<string, unknown>,
     timeoutMs = 10000,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<SendCommandResult> {
     if (ompExit !== null || omp === null || !omp.stdin.writable) {
-      return Promise.reject(
-        new VerifyError(
-          "precondition",
-          `omp exited with code ${ompExit?.code ?? "null"}`,
-          `omp-verify evidence --run ${opts.runId}`,
-        ),
+      throw new VerifyError(
+        "precondition",
+        `omp exited with code ${ompExit?.code ?? "null"}`,
+        `omp-verify evidence --run ${opts.runId}`,
       );
     }
     const id = typeof command.id === "string" ? command.id : `req_${++rpcCounter}`;
     const full = { ...command, id };
-    logEvent("rpc_in", { command: full });
+    const commandSeq = logEvent("rpc_in", { command: full });
     const { promise, resolve, reject } = Promise.withResolvers<Record<string, unknown>>();
     const timer = setTimeout(() => {
       pendingRpc.delete(id);
@@ -212,6 +229,7 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
           "check_failed",
           `Timed out waiting for response to ${typeof command.type === "string" ? command.type : "command"}`,
           `omp-verify evidence --run ${opts.runId}`,
+          { responseTimeout: true },
         ),
       );
     }, timeoutMs);
@@ -229,17 +247,16 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
       timer,
     });
     omp.stdin.write(`${JSON.stringify(full)}\n`);
-    return promise;
+    return { frame: await promise, commandSeq };
   }
 
   async function negotiate(): Promise<void> {
     negotiationStarted = true;
     let negotiateResponse: Record<string, unknown>;
     try {
-      negotiateResponse = await sendCommand(
-        { type: "negotiate_protocol", protocolVersion: 2 },
-        10000,
-      );
+      negotiateResponse = (
+        await sendCommand({ type: "negotiate_protocol", protocolVersion: 2 }, 10000)
+      ).frame;
     } catch (error) {
       if (ompExit === null) {
         negotiationError = { command: "negotiate_protocol", error: errorMessage(error) };
@@ -258,10 +275,12 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
     }
     let subscriptionResponse: Record<string, unknown>;
     try {
-      subscriptionResponse = await sendCommand(
-        { type: "set_subagent_subscription", level: "events" },
-        10000,
-      );
+      subscriptionResponse = (
+        await sendCommand(
+          { type: "set_subagent_subscription", level: "events" },
+          10000,
+        )
+      ).frame;
     } catch (error) {
       if (ompExit === null) {
         negotiationError = {
@@ -285,6 +304,41 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
     everReady = true;
   }
 
+  function writeOmpCommand(command: Record<string, unknown>): void {
+    if (omp !== null && ompExit === null && omp.stdin.writable) {
+      omp.stdin.write(`${JSON.stringify(command)}\n`);
+    }
+  }
+
+  function handleUiRequest(frame: Record<string, unknown>): void {
+    if (frame.type !== "extension_ui_request") {
+      return;
+    }
+    const requestId = typeof frame.id === "string" ? frame.id : "";
+    const method = typeof frame.method === "string" ? frame.method : "";
+    if (DIALOG_METHODS.includes(method)) {
+      const picked = pickAnswer(answers, usedAnswers, frame);
+      if (picked !== null) {
+        usedAnswers.add(picked.index);
+        logEvent("ui_answer", { requestId, entryIndex: picked.index });
+        writeOmpCommand({
+          type: "extension_ui_response",
+          id: requestId,
+          ...picked.answer,
+        });
+        return;
+      }
+      logEvent("ui_unanswered", { request: frame });
+      writeOmpCommand({
+        type: "extension_ui_response",
+        id: requestId,
+        cancelled: true,
+      });
+      return;
+    }
+    logEvent("ui_presentation", { requestId, method });
+  }
+
   function handleFrame(frame: Record<string, unknown>): void {
     const frameSeq = logEvent("rpc_out", { frame });
     evaluateFrameWaiters(frameSeq, frame);
@@ -293,7 +347,15 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
       if (entry !== undefined) {
         entry.resolve(frame);
       }
+      if (
+        frame.command === "prompt" &&
+        frame.success === false &&
+        frame.id === inFlightPromptId
+      ) {
+        inFlightPromptId = null;
+      }
     }
+    handleUiRequest(frame);
     if (frame.type === "ready" && phase === "starting" && !negotiationStarted) {
       void negotiate();
     }
@@ -309,6 +371,7 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
     }
     ompExit = { code, signal };
     phase = "exited";
+    inFlightPromptId = null;
     logEvent("omp_exit", { code, signal });
     rebuildSummary();
     for (const entry of [...pendingRpc.values()]) {
@@ -429,6 +492,15 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
     };
   }
 
+  function inFlightPromptResponse(promptId: string): HostResponse {
+    return {
+      ok: false,
+      code: "precondition",
+      message: `A prompt is already in flight for this run: ${promptId}`,
+      fix: `wait for it, or omp-verify omp stop --run ${opts.runId}`,
+    };
+  }
+
   async function handleRequest(
     raw: unknown,
   ): Promise<{ response: HostResponse; shutdownAfter: boolean }> {
@@ -456,12 +528,30 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
           };
         }
         const command: Record<string, unknown> = { ...req.command };
+        if (command.type === "prompt") {
+          if (inFlightPromptId !== null) {
+            return {
+              response: inFlightPromptResponse(inFlightPromptId),
+              shutdownAfter: false,
+            };
+          }
+          const promptId =
+            typeof command.id === "string" ? command.id : `req_${++rpcCounter}`;
+          command.id = promptId;
+          inFlightPromptId = promptId;
+        }
         const timeoutMs =
           "timeoutMs" in req && typeof req.timeoutMs === "number" ? req.timeoutMs : 10000;
         try {
-          const frame = await sendCommand(command, timeoutMs);
-          return { response: { ok: true, data: frame }, shutdownAfter: false };
+          const { frame, commandSeq } = await sendCommand(command, timeoutMs);
+          return {
+            response: { ok: true, data: { ...frame, commandSeq } },
+            shutdownAfter: false,
+          };
         } catch (error) {
+          if (command.type === "prompt" && ompExit !== null) {
+            inFlightPromptId = null;
+          }
           return {
             response: toHostError(error, opts.runId),
             shutdownAfter: false,
@@ -553,10 +643,44 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
           ...req.event,
           type: eventType,
         };
+        if (
+          (eventType === "command" && event.command === "prompt") ||
+          eventType === "prompt_timeout"
+        ) {
+          if (
+            typeof event.promptId === "string" &&
+            event.promptId === inFlightPromptId
+          ) {
+            inFlightPromptId = null;
+          }
+        }
         const eventSeq = appendRecord(event);
         rebuildSummary();
         return {
           response: { ok: true, data: { seq: eventSeq } },
+          shutdownAfter: false,
+        };
+      }
+      case "setAnswers": {
+        if (inFlightPromptId !== null) {
+          return {
+            response: inFlightPromptResponse(inFlightPromptId),
+            shutdownAfter: false,
+          };
+        }
+        let entries: UiAnswerEntry[];
+        try {
+          entries = parseAnswerEntries("entries" in req ? req.entries : undefined);
+        } catch (error) {
+          return {
+            response: usageError(errorMessage(error)),
+            shutdownAfter: false,
+          };
+        }
+        answers = entries;
+        usedAnswers = new Set<number>();
+        return {
+          response: { ok: true, data: { count: answers.length } },
           shutdownAfter: false,
         };
       }
@@ -633,6 +757,10 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
   process.on("SIGINT", handleSignal);
 
   server = createServer((socket) => {
+    connections.add(socket);
+    socket.on("close", () => {
+      connections.delete(socket);
+    });
     let buffer = "";
     let handled = false;
     socket.setEncoding("utf8");

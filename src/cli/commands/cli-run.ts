@@ -4,6 +4,7 @@ import { runCliCommand } from "../../drivers/cli/run-command.ts";
 register({
   path: ["cli", "run"],
   summary: "Run a command in a scratch directory and return its result as JSON.",
+  acceptsPositionals: true,
   options: [
     {
       name: "--pty",

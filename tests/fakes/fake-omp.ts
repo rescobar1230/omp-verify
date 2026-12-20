@@ -336,21 +336,20 @@ async function main(): Promise<void> {
       inputBuffer = inputBuffer.slice(newline + 1);
       if (line.length > 0) {
         record({ event: "stdin", line });
-        queue = queue
-          .then(async () => {
-            let parsed: unknown;
-            try {
-              parsed = JSON.parse(line);
-            } catch {
-              return;
-            }
-            if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-              return;
-            }
-            const command: Record<string, unknown> = { ...parsed };
-            await handleCommand(command);
-          })
-          .catch(() => {});
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          parsed = null;
+        }
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          const command: Record<string, unknown> = { ...parsed };
+          if (command.type === "extension_ui_response") {
+            void handleCommand(command).catch(() => {});
+          } else {
+            queue = queue.then(() => handleCommand(command)).catch(() => {});
+          }
+        }
       }
       newline = inputBuffer.indexOf("\n");
     }

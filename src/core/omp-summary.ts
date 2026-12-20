@@ -26,6 +26,35 @@ export function summarizeOmpRun(
       }
       return assertion;
     });
+  const timedOutPromptIds = new Set(
+    events
+      .filter((event) => event.type === "prompt_timeout" && typeof event.promptId === "string")
+      .map((event) => event.promptId as string),
+  );
+  const commands = events
+    .filter((event) => event.type === "command")
+    .map((event) => {
+      const command =
+        typeof event.command === "string"
+          ? event.command
+          : Array.isArray(event.command)
+            ? event.command.map((part) => String(part))
+            : String(event.command ?? "");
+      const exitCode =
+        typeof event.exitCode === "number"
+          ? event.exitCode
+          : event.status === "completed"
+            ? 0
+            : 1;
+      const timedOut =
+        event.timedOut === true ||
+        (typeof event.promptId === "string" && timedOutPromptIds.has(event.promptId));
+      return {
+        command,
+        exitCode,
+        timedOut,
+      };
+    });
   const exitCode =
     ompExit !== undefined && typeof ompExit.code === "number" ? ompExit.code : null;
   const cleanup = [...events].reverse().find((event) => event.type === "cleanup");
@@ -41,7 +70,7 @@ export function summarizeOmpRun(
     driverVersion,
     startedAt: state.createdAt,
     endedAt,
-    commands: [],
+    commands,
     assertions,
     passed: exitCode === 0 && assertions.every((assertion) => assertion.passed),
     ompVersion: state.omp?.version ?? null,

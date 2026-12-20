@@ -226,8 +226,7 @@ function resolvePositionals(positionals: string[]): ResolvedPath {
   const command = longestCommandPrefix(positionals);
   if (command) {
     const trailing = positionals.slice(command.path.length);
-    const acceptsPositionals =
-      command.path.length === 2 && command.path[0] === "cli" && command.path[1] === "run";
+    const acceptsPositionals = command.acceptsPositionals === true;
     if (trailing.length === 0) {
       return { kind: "command", spec: command, positionals: [] };
     }
