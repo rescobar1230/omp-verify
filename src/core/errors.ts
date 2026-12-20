@@ -3,12 +3,16 @@ export type ErrorCode = "usage" | "precondition" | "check_failed";
 export class VerifyError extends Error {
   readonly code: ErrorCode;
   readonly fix: string;
+  readonly context?: unknown;
 
-  constructor(code: ErrorCode, message: string, fix: string) {
+  constructor(code: ErrorCode, message: string, fix: string, context?: unknown) {
     super(message);
     this.name = "VerifyError";
     this.code = code;
     this.fix = fix;
+    if (context !== undefined) {
+      this.context = context;
+    }
   }
 }
 

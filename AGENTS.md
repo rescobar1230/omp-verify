@@ -15,7 +15,7 @@ Shared verification toolkit for omp and CLI surfaces. Every command prints one J
 - `bin/omp-verify`: POSIX sh launcher that resolves its own path and runs `src/cli/main.ts` through Node and tsx.
 - `src/core/`: host-free rules and state (`errors.ts`, `config.ts`).
 - `src/cli/`: control CLI front door (`main.ts`, `output.ts`, `help.ts`, `registry.ts`, `commands/`).
-- `src/drivers/<kind>/`: surface adapters (added in later slices).
+- `src/drivers/<kind>/`: surface adapters (`src/drivers/cli/` holds the CLI driver; other kinds added in later slices).
 - `tests/`: tests and shared helpers.
 
 ## Test tiers

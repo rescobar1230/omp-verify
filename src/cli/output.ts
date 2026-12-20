@@ -5,7 +5,7 @@ export type Envelope =
   | {
       ok: false;
       command: string;
-      error: { code: ErrorCode; message: string; fix: string };
+      error: { code: ErrorCode; message: string; fix: string; context?: unknown };
     };
 
 export function writeEnvelope(out: NodeJS.WritableStream, env: Envelope): void {

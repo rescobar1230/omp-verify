@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import "./commands/version.ts";
+import "./commands/cli-run.ts";
 import {
   checkPin,
   findConfig,
@@ -30,7 +31,7 @@ interface ParsedCli {
 type ResolvedPath =
   | { kind: "top" }
   | { kind: "group"; group: GroupEntry }
-  | { kind: "command"; spec: CommandSpec };
+  | { kind: "command"; spec: CommandSpec; positionals: string[] };
 
 function readDriverVersion(): string {
   const pkgPath = fileURLToPath(new URL("../../package.json", import.meta.url));
@@ -125,6 +126,10 @@ function parseArgs(argv: string[]): ParsedCli {
 
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] ?? "";
+    if (token === "--") {
+      positionals.push(...argv.slice(index + 1));
+      break;
+    }
     if (!token.startsWith("-") || token === "-") {
       positionals.push(token);
       continue;
@@ -192,10 +197,16 @@ function resolvePositionals(positionals: string[]): ResolvedPath {
   }
   const command = longestCommandPrefix(positionals);
   if (command) {
-    if (command.path.length === positionals.length) {
-      return { kind: "command", spec: command };
+    const trailing = positionals.slice(command.path.length);
+    const acceptsPositionals =
+      command.path.length === 2 && command.path[0] === "cli" && command.path[1] === "run";
+    if (trailing.length === 0) {
+      return { kind: "command", spec: command, positionals: [] };
     }
-    const unknown = positionals[command.path.length] ?? "";
+    if (acceptsPositionals) {
+      return { kind: "command", spec: command, positionals: trailing };
+    }
+    const unknown = trailing[0] ?? "";
     throw new VerifyError(
       "usage",
       `Unknown command: ${unknown}`,
@@ -295,7 +306,7 @@ async function main(): Promise<void> {
 
   if (resolved.kind === "command") {
     const args: ParsedArgs = {
-      positionals: [],
+      positionals: resolved.positionals,
       options: optionValues(
         [...GLOBAL_OPTIONS, ...resolved.spec.options],
         parsed,
@@ -333,6 +344,7 @@ try {
         code: error.code,
         message: error.message,
         fix: error.fix,
+        ...(error.context === undefined ? {} : { context: error.context }),
       },
     });
     process.exitCode = exitCodeFor(error.code);
