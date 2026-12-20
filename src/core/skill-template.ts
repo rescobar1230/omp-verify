@@ -157,6 +157,8 @@ export function renderIndex(features: Array<{ id: string; title: string }>): str
     "",
     "Driving conventions: on omp surfaces, the run comes from SKILL.md Launch; on CLI surfaces, every `cli run` step creates its own run. `<run-id>` is always the most recent run created in this journey. `<repo>` is the absolute repo root. A missing precondition fails the journey and goes into Gotchas, never a weaker journey.",
     "",
+    "Feature-file grammar: `omp-verify map check --help`.",
+    "",
   ];
   for (const feature of features) {
     lines.push(`- [${feature.title}](${feature.id}.md)`);
