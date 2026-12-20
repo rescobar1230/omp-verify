@@ -197,6 +197,25 @@ async function waitForRunCount(runsDir: string, expected: number): Promise<void>
   assert.fail(`timed out waiting for ${expected} runs in ${runsDir}`);
 }
 
+async function waitForRecordedPids(runsDir: string, runIds: string[]): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const ready = runIds.every((runId) => {
+      const statePath = join(runsDir, runId, "state.json");
+      if (!existsSync(statePath)) {
+        return false;
+      }
+      const parsed = JSON.parse(readFileSync(statePath, "utf8")) as { pids?: unknown };
+      return Array.isArray(parsed.pids) && parsed.pids.length > 0;
+    });
+    if (ready) {
+      return;
+    }
+    await nextTurn();
+  }
+  assert.fail(`timed out waiting for recorded pids in ${runsDir}`);
+}
+
 test("Story 17: proof run on omp-extension drives the seeded feature, cleans up, and records proven", async (t) => {
   const testEnv = ompEnv();
   t.after(() => killRecorded(testEnv.home));
@@ -1361,7 +1380,7 @@ test("Story 17: proof run leaves runs without its proofId untouched", async (t) 
     [
       'const fs = require("node:fs");',
       "const sentinel = process.argv[2];",
-      "const deadline = Date.now() + 15000;",
+      "const deadline = Date.now() + 60000;",
       "const timer = setInterval(() => {",
       "  if (fs.existsSync(sentinel) || Date.now() >= deadline) clearInterval(timer);",
       "}, 50);",
@@ -1395,6 +1414,7 @@ test("Story 17: proof run leaves runs without its proofId untouched", async (t) 
   );
   assert.ok(idB !== undefined);
   decoyRunIds.push(idB);
+  await waitForRecordedPids(runsDir, [idA, idB]);
 
   const stateAPath = join(runsDir, idA, "state.json");
   const stateBPath = join(runsDir, idB, "state.json");

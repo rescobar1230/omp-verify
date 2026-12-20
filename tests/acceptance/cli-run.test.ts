@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { test } from "node:test";
 import {
   chmodSync,
@@ -10,7 +11,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  BIN_PATH,
   baseEnv,
+  killRecorded,
   parseJsonObject,
   spawnCli,
   withTempDir,
@@ -548,5 +551,327 @@ test("Story 10: cli run --pty resolves relative and empty PATH entries against s
     const emptyData = emptyBody.data as unknown as RunData;
     assert.equal(emptyData.stdout.trim(), "root-ok");
     assert.equal(emptyData.stderr, "");
+  });
+});
+
+test("Story 17: cleanup kills the command group after cli run is killed mid-command", async (t) => {
+  await withTempDir(async (dir) => {
+    const { home, caller } = await setupDir(dir);
+    const pidFile = join(dir, "child.pid");
+    const runsDir = join(home, "runs");
+    const env = baseEnv(home);
+    const cliRun = spawn(
+      BIN_PATH,
+      [
+        "cli",
+        "run",
+        "--timeout",
+        "60",
+        "--",
+        "sh",
+        "-c",
+        `echo "$$" > ${JSON.stringify(pidFile)}; exec sleep 60`,
+      ],
+      {
+        cwd: caller,
+        env: { ...process.env, ...env },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    cliRun.stdout.resume();
+    cliRun.stderr.resume();
+    let childPid: number | null = null;
+    const killChild = (): void => {
+      if (childPid === null) {
+        return;
+      }
+      try {
+        process.kill(-childPid, "SIGKILL");
+      } catch {
+        // Process group already gone.
+      }
+      try {
+        process.kill(childPid, "SIGKILL");
+      } catch {
+        // Process already gone.
+      }
+    };
+    t.after(() => {
+      killRecorded(home);
+      killChild();
+      if (cliRun.exitCode === null && cliRun.signalCode === null) {
+        cliRun.kill("SIGKILL");
+      }
+    });
+
+    // Integration test against OS processes: real deadline polling is required.
+    const deadline = Date.now() + 10000;
+    let runId: string | null = null;
+    let entry: Record<string, unknown> | null = null;
+    while (
+      Date.now() < deadline &&
+      (childPid === null || runId === null || entry === null)
+    ) {
+      if (childPid === null && existsSync(pidFile)) {
+        const parsedPid = Number(readFileSync(pidFile, "utf8").trim());
+        if (Number.isInteger(parsedPid) && parsedPid > 0) {
+          childPid = parsedPid;
+        }
+      }
+      if (existsSync(runsDir)) {
+        const names = readdirSync(runsDir).filter((name) =>
+          existsSync(join(runsDir, name, "state.json")),
+        );
+        if (names.length === 1) {
+          runId = names[0] ?? null;
+          const state = JSON.parse(
+            readFileSync(join(runsDir, names[0] ?? "", "state.json"), "utf8"),
+          ) as { pids?: unknown };
+          if (entry === null && Array.isArray(state.pids) && state.pids.length > 0) {
+            entry = state.pids[0] as Record<string, unknown>;
+          }
+        }
+      }
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
+    }
+    assert.ok(childPid !== null, "command child wrote its pid file");
+    assert.ok(runId !== null, "cli run state.json appeared");
+    assert.ok(entry !== null, "cli run recorded the command pid in state.json");
+    assert.equal(entry.pid, childPid);
+    assert.equal(entry.pgid, childPid);
+    assert.equal(entry.role, "command");
+    assert.equal(typeof entry.startTime, "string");
+    assert.ok((entry.startTime as string).length > 0);
+
+    const { promise: closed, resolve: closeResolved } =
+      Promise.withResolvers<void>();
+    if (cliRun.exitCode !== null || cliRun.signalCode !== null) {
+      closeResolved();
+    } else {
+      cliRun.once("close", () => closeResolved());
+    }
+    const { promise: closeTimeout, reject: rejectCloseTimeout } =
+      Promise.withResolvers<never>();
+    const closeTimer = setTimeout(
+      () => rejectCloseTimeout(new Error("cli run did not exit after SIGKILL")),
+      5000,
+    );
+    cliRun.kill("SIGKILL");
+    try {
+      await Promise.race([closed, closeTimeout]);
+    } finally {
+      clearTimeout(closeTimer);
+    }
+
+    const cleaned = await spawnCli(["cleanup", "--run", runId], { cwd: caller, env });
+    assert.equal(cleaned.code, 0, cleaned.stdout + cleaned.stderr);
+
+    const goneDeadline = Date.now() + 10000;
+    let alive = true;
+    while (Date.now() < goneDeadline) {
+      try {
+        process.kill(childPid, 0);
+      } catch {
+        alive = false;
+        break;
+      }
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
+    }
+    assert.equal(alive, false, `command pid ${childPid} survived cleanup`);
+  });
+});
+
+test("Story 17: cleanup during a live cli run keeps cleanedAt and cli run exits with a VerifyError", async (t) => {
+  await withTempDir(async (dir) => {
+    const { home, caller } = await setupDir(dir);
+    const env = {
+      OMP_VERIFY_HOME: home,
+      OMP_VERIFY_PROFILES_DIR: join(dir, "profiles"),
+    };
+    const pidFile = join(dir, "child.pid");
+    const grandchildPidFile = join(dir, "grandchild.pid");
+    const stopFile = join(dir, "grandchild.stop");
+    const script = join(dir, "hang.js");
+    writeFileSync(
+      script,
+      [
+        'const { spawn } = require("node:child_process");',
+        'const fs = require("node:fs");',
+        "const [pidFile, grandchildPidFile, stopFile] = process.argv.slice(2);",
+        "fs.writeFileSync(pidFile, String(process.pid));",
+        'const grandchild = spawn(process.execPath, ["-e", "const fs = require(\\"node:fs\\"); const stop = process.env.STOP_FILE; setInterval(() => { if (fs.existsSync(stop)) process.exit(0); }, 25);"], { detached: true, stdio: "inherit", env: { ...process.env, STOP_FILE: stopFile } });',
+        "fs.writeFileSync(grandchildPidFile, String(grandchild.pid));",
+        "setInterval(() => {}, 1000);",
+        "",
+      ].join("\n"),
+    );
+    const runsDir = join(home, "runs");
+    const cliRun = spawn(
+      BIN_PATH,
+      [
+        "cli",
+        "run",
+        "--expect-exit",
+        "0",
+        "--",
+        process.execPath,
+        script,
+        pidFile,
+        grandchildPidFile,
+        stopFile,
+      ],
+      {
+        cwd: caller,
+        env: { ...process.env, ...env },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    let stdout = "";
+    let stderr = "";
+    cliRun.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    cliRun.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    let childPid: number | null = null;
+    let grandchildPid: number | null = null;
+    const killProcessGroup = (pid: number | null): void => {
+      if (pid === null) {
+        return;
+      }
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // Process group already gone.
+      }
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Process already gone.
+      }
+    };
+    t.after(() => {
+      try {
+        writeFileSync(stopFile, "");
+      } catch {
+        // Temp dir already gone.
+      }
+      killRecorded(home);
+      killProcessGroup(childPid);
+      killProcessGroup(grandchildPid);
+      if (cliRun.exitCode === null && cliRun.signalCode === null) {
+        cliRun.kill("SIGKILL");
+      }
+    });
+
+    // Integration test against OS processes: real deadline polling is required.
+    const deadline = Date.now() + 10000;
+    let runId: string | null = null;
+    let entry: Record<string, unknown> | null = null;
+    while (
+      Date.now() < deadline &&
+      (childPid === null ||
+        grandchildPid === null ||
+        runId === null ||
+        entry === null)
+    ) {
+      if (childPid === null && existsSync(pidFile)) {
+        const parsedPid = Number(readFileSync(pidFile, "utf8").trim());
+        if (Number.isInteger(parsedPid) && parsedPid > 0) {
+          childPid = parsedPid;
+        }
+      }
+      if (grandchildPid === null && existsSync(grandchildPidFile)) {
+        const parsedPid = Number(readFileSync(grandchildPidFile, "utf8").trim());
+        if (Number.isInteger(parsedPid) && parsedPid > 0) {
+          grandchildPid = parsedPid;
+        }
+      }
+      if (existsSync(runsDir)) {
+        const names = readdirSync(runsDir).filter((name) =>
+          existsSync(join(runsDir, name, "state.json")),
+        );
+        if (names.length === 1) {
+          runId = names[0] ?? null;
+          const state = JSON.parse(
+            readFileSync(join(runsDir, names[0] ?? "", "state.json"), "utf8"),
+          ) as { pids?: unknown };
+          if (entry === null && Array.isArray(state.pids) && state.pids.length > 0) {
+            entry = state.pids[0] as Record<string, unknown>;
+          }
+        }
+      }
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
+    }
+    assert.ok(childPid !== null, "command child wrote its pid file");
+    assert.ok(grandchildPid !== null, "detached grandchild wrote its pid file");
+    assert.ok(runId !== null, "cli run state.json appeared");
+    assert.ok(entry !== null, "cli run recorded the command pid in state.json");
+    assert.equal(entry.pid, childPid);
+    assert.equal(entry.role, "command");
+
+    const cleaned = await spawnCli(["cleanup", "--run", runId], { cwd: caller, env });
+    assert.equal(cleaned.code, 0, cleaned.stdout + cleaned.stderr);
+
+    writeFileSync(stopFile, "");
+    const grandchildDeadline = Date.now() + 10000;
+    let grandchildAlive = true;
+    while (Date.now() < grandchildDeadline) {
+      try {
+        process.kill(grandchildPid, 0);
+      } catch {
+        grandchildAlive = false;
+        break;
+      }
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
+    }
+    assert.equal(grandchildAlive, false, `grandchild pid ${grandchildPid} stayed alive`);
+
+    const { promise: closed, resolve: closeResolved } = Promise.withResolvers<void>();
+    if (cliRun.exitCode !== null || cliRun.signalCode !== null) {
+      closeResolved();
+    } else {
+      cliRun.once("close", () => closeResolved());
+    }
+    const { promise: closeTimeout, reject: rejectCloseTimeout } =
+      Promise.withResolvers<never>();
+    const closeTimer = setTimeout(
+      () => rejectCloseTimeout(new Error("cli run did not exit after cleanup")),
+      10000,
+    );
+    try {
+      await Promise.race([closed, closeTimeout]);
+    } finally {
+      clearTimeout(closeTimer);
+    }
+
+    const runDir = join(runsDir, runId);
+    const state = JSON.parse(readFileSync(join(runDir, "state.json"), "utf8")) as {
+      cleanedAt?: unknown;
+      pids?: Array<{ pid?: unknown; role?: unknown }>;
+    };
+    assert.equal(typeof state.cleanedAt, "string", JSON.stringify(state));
+    assert.equal(existsSync(join(runDir, "scratch")), false);
+
+    assert.equal(cliRun.exitCode, 1, stderr);
+    const body = parseJsonObject(stdout);
+    assert.equal(body.ok, false);
+    assert.equal(body.command, "cli run");
+    const error = body.error as Record<string, unknown>;
+    assert.equal(error.code, "check_failed");
+    const message = String(error.message);
+    assert.ok(message.includes("Expected exit code 0"), message);
+    assert.equal(message.includes("Unexpected error"), false);
+    const data = error.context as Record<string, unknown>;
+    assert.equal(data.exitCode, null);
+    assert.equal(data.signal, "SIGTERM");
+    assert.equal(data.timedOut, false);
+    const pids = state.pids ?? [];
+    assert.equal(
+      pids.some((entry) => entry.role === "command"),
+      false,
+      JSON.stringify(state),
+    );
   });
 });

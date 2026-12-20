@@ -127,6 +127,30 @@ export function renderSkillMd(input: {
   return lines.join("\n");
 }
 
+function matchesSurface(kind: FeatureCandidate["kind"], surface: SurfaceKind): boolean {
+  switch (surface) {
+    case "omp-extension":
+      return kind === "tool" || kind === "command";
+    case "omp-skill":
+      return kind === "skill";
+    case "node-cli":
+      return kind === "bin";
+    case "python-cli":
+      return kind === "script";
+    default: {
+      const exhaustive: never = surface;
+      throw new Error(`Unhandled surface kind: ${String(exhaustive)}`);
+    }
+  }
+}
+
+export function featureCandidatesForSurface(
+  candidates: FeatureCandidate[],
+  surface: SurfaceKind,
+): FeatureCandidate[] {
+  return candidates.filter((candidate) => matchesSurface(candidate.kind, surface));
+}
+
 export function renderIndex(features: Array<{ id: string; title: string }>): string {
   const lines: string[] = [
     "# Features",
@@ -348,7 +372,7 @@ export function planInit(input: {
     ...(run === undefined ? {} : { run }),
     proven: null,
   };
-  const features = input.detection.featureCandidates;
+  const features = featureCandidatesForSurface(input.detection.featureCandidates, surface);
   const existing = new Set(input.existing);
   const actionFor = (path: string): "create" | "overwrite" =>
     existing.has(path) ? "overwrite" : "create";
