@@ -13,6 +13,7 @@ export interface CommandSpec {
   summary: string;
   options: OptionSpec[];
   examples: string[];
+  acceptsPositionals?: boolean;
   run(args: ParsedArgs, ctx: CommandContext): Promise<unknown>;
 }
 
@@ -20,12 +21,14 @@ export interface CommandContext {
   cwd: string;
   env: NodeJS.ProcessEnv;
   config: RepoConfig | null;
+  configPath: string | null;
   version: string;
 }
 
 export interface ParsedArgs {
   positionals: string[];
   options: Record<string, unknown>;
+  sequence: { name: string; value: unknown }[];
 }
 
 export interface GroupEntry {

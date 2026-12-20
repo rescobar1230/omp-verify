@@ -13,6 +13,8 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { Caps } from "../drivers/omp/caps.ts";
+import type { ExtensionStatus } from "../drivers/omp/extensions.ts";
 import { VerifyError } from "./errors.ts";
 
 export function isValidRunId(runId: string): boolean {
@@ -25,15 +27,41 @@ export function isValidRunId(runId: string): boolean {
   );
 }
 
+export function assertOwnedTmuxSocket(runId: string, socket: string): void {
+  if (socket !== `omp-verify-${runId}`) {
+    throw new VerifyError(
+      "precondition",
+      `Refusing tmux socket not owned by this run: ${socket}`,
+      "edit the run's state.json or stop the process manually",
+    );
+  }
+}
+
 export interface RunState {
   runId: string;
   kind: "cli" | "omp";
   createdAt: string;
   scratchDir: string;
   evidenceDir: string;
-  pids: { pid: number; pgid: number; role: string }[];
+  pids: { pid: number; pgid: number; role: string; startTime?: string }[];
   tmux: { socket: string; window: string } | null;
   profile: string | null;
+  omp?: {
+    lane: "rpc" | "tmux";
+    bin: string;
+    version: string;
+    args: string[];
+    profileName: string;
+    socket: string | null;
+    extensions: ExtensionStatus[];
+    caps?: Caps;
+    model?: {
+      provider: string;
+      id: string;
+      thinkingLevel: string;
+      source: "option" | "config" | "default";
+    };
+  };
   cleanedAt?: string;
 }
 

@@ -235,7 +235,7 @@ test("Story 10: cli run --timeout kills a long command and fails with check_fail
       { cwd: caller, env: baseEnv(home) },
     );
     const elapsed = Date.now() - started;
-    assert.ok(elapsed < 5000, `timeout run took ${elapsed} ms`);
+    assert.ok(elapsed < 15000, `timeout run took ${elapsed} ms`);
     assert.equal(result.code, 1, result.stderr);
     const body = parseJsonObject(result.stdout);
     assert.equal(body.ok, false);

@@ -1,0 +1,9 @@
+{
+  "version": "19.4.0",
+  "tui": {
+    "initial": ["fake omp ready", "status: idle"],
+    "onInput": [
+      { "match": "hello", "print": ["echo: hello"], "delayMs": 200 }
+    ]
+  }
+}

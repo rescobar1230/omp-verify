@@ -1,9 +1,6 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import "./commands/version.ts";
-import "./commands/cli-run.ts";
-import "./commands/evidence.ts";
-import "./commands/cleanup.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   checkPin,
   findConfig,
@@ -23,11 +20,18 @@ import {
   type ParsedArgs,
 } from "./registry.ts";
 
+// D38 builds a runtime registry from every command module, so a static import list cannot know them.
+const commandsDir = fileURLToPath(new URL("./commands/", import.meta.url));
+for (const entry of readdirSync(commandsDir).filter((name) => name.endsWith(".ts")).sort()) {
+  await import(pathToFileURL(join(commandsDir, entry)).href);
+}
+
 interface ParsedCli {
   positionals: string[];
   values: Map<string, unknown>;
   optionNames: Set<string>;
   help: boolean;
+  sequence: { name: string; value: unknown }[];
 }
 
 interface CliState {
@@ -141,6 +145,7 @@ function parseArgs(argv: string[], state: CliState): ParsedCli {
   const values = new Map<string, unknown>();
   const optionNames = new Set<string>();
   let help = false;
+  const sequence: { name: string; value: unknown }[] = [];
 
   try {
     for (let index = 0; index < argv.length; index += 1) {
@@ -177,6 +182,7 @@ function parseArgs(argv: string[], state: CliState): ParsedCli {
           );
         }
         values.set(spec.name, true);
+        sequence.push({ name: spec.name, value: true });
         if (spec.name === "--help") {
           help = true;
         }
@@ -197,6 +203,7 @@ function parseArgs(argv: string[], state: CliState): ParsedCli {
         index += 1;
       }
       const converted = convertValue(spec, rawValue, positionals);
+      sequence.push({ name: spec.name, value: converted });
       if (spec.type === "string[]") {
         const existing = values.get(spec.name);
         const list = Array.isArray(existing) ? existing : [];
@@ -213,7 +220,7 @@ function parseArgs(argv: string[], state: CliState): ParsedCli {
     throw error;
   }
 
-  return { positionals, values, optionNames, help };
+  return { positionals, values, optionNames, help, sequence };
 }
 
 function resolvePositionals(positionals: string[]): ResolvedPath {
@@ -223,8 +230,7 @@ function resolvePositionals(positionals: string[]): ResolvedPath {
   const command = longestCommandPrefix(positionals);
   if (command) {
     const trailing = positionals.slice(command.path.length);
-    const acceptsPositionals =
-      command.path.length === 2 && command.path[0] === "cli" && command.path[1] === "run";
+    const acceptsPositionals = command.acceptsPositionals === true;
     if (trailing.length === 0) {
       return { kind: "command", spec: command, positionals: [] };
     }
@@ -325,13 +331,14 @@ async function main(state: CliState): Promise<void> {
     resolved.spec.path[0] === "version";
 
   let config: RepoConfig | null = null;
+  let resolvedConfigPath: string | null = null;
   if (!isVersion) {
     const rawConfig = parsed.values.get("--config");
     const explicitConfig = typeof rawConfig === "string" ? rawConfig : undefined;
-    const configPath = findConfig(process.cwd(), explicitConfig);
-    if (configPath !== null) {
-      config = loadConfig(configPath);
-      checkPin(config, version, configPath);
+    resolvedConfigPath = findConfig(process.cwd(), explicitConfig);
+    if (resolvedConfigPath !== null) {
+      config = loadConfig(resolvedConfigPath);
+      checkPin(config, version, resolvedConfigPath);
     }
   }
 
@@ -342,11 +349,13 @@ async function main(state: CliState): Promise<void> {
         [...GLOBAL_OPTIONS, ...resolved.spec.options],
         parsed,
       ),
+      sequence: parsed.sequence,
     };
     const data = await resolved.spec.run(args, {
       cwd: process.cwd(),
       env: process.env,
       config,
+      configPath: resolvedConfigPath,
       version,
     });
     writeEnvelope(process.stdout, {

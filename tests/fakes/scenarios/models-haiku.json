@@ -1,0 +1,41 @@
+{
+  "version": "19.4.0",
+  "ready": {},
+  "responses": {
+    "negotiate_protocol": { "success": true, "data": { "protocolVersion": 2 } },
+    "set_subagent_subscription": { "success": true, "data": null },
+    "get_available_models": {
+      "success": true,
+      "data": {
+        "models": [
+          {
+            "provider": "deepseek",
+            "id": "deepseek-haiku-99",
+            "name": "DeepSeek Haiku",
+            "reasoning": true
+          },
+          {
+            "provider": "anthropic",
+            "id": "claude-haiku-4-5",
+            "name": "Claude Haiku 4.5",
+            "reasoning": true
+          },
+          {
+            "provider": "anthropic",
+            "id": "claude-haiku-4-9",
+            "name": "Claude Haiku 4.9",
+            "reasoning": true
+          },
+          {
+            "provider": "anthropic",
+            "id": "claude-sonnet-4-5",
+            "name": "Claude Sonnet 4.5",
+            "reasoning": true
+          }
+        ]
+      }
+    },
+    "set_model": { "success": true, "data": {} }
+  },
+  "onStdinClose": { "exitCode": 0 }
+}

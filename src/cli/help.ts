@@ -31,10 +31,12 @@ function directSubcommands(path: string[]): Array<{ name: string; summary: strin
     (command) =>
       command.path.length === path.length + 1 &&
       path.every((part, index) => command.path[index] === part),
-  ).map((command) => ({
-    name: command.path[command.path.length - 1] ?? "",
-    summary: command.summary,
-  }));
+  )
+    .map((command) => ({
+      name: command.path[command.path.length - 1] ?? "",
+      summary: command.summary,
+    }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 export function topLevelHelp(): HelpData {

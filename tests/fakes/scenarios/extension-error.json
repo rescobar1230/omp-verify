@@ -1,0 +1,46 @@
+{
+  "version": "19.4.0",
+  "ready": {},
+  "responses": {
+    "negotiate_protocol": {
+      "success": true,
+      "data": { "protocolVersion": 2 },
+      "before": [
+        {
+          "frame": {
+            "type": "extension_error",
+            "extensionPath": "/nonexistent/foreign-ext/index.ts",
+            "event": "startup",
+            "error": "failed to load extension"
+          }
+        }
+      ],
+      "then": [
+        {
+          "frame": {
+            "type": "extension_error",
+            "extensionPath": "/nonexistent/foreign-ext/index.ts",
+            "event": "handler",
+            "error": "late handler failure"
+          }
+        }
+      ]
+    },
+    "set_subagent_subscription": { "success": true, "data": null },
+    "get_available_models": {
+      "success": true,
+      "data": {
+        "models": [
+          {
+            "provider": "anthropic",
+            "id": "claude-haiku-4-5",
+            "name": "Claude Haiku 4.5",
+            "reasoning": true
+          }
+        ]
+      }
+    },
+    "set_model": { "success": true, "data": {} }
+  },
+  "onStdinClose": { "exitCode": 0 }
+}

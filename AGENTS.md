@@ -15,8 +15,11 @@ Shared verification toolkit for omp and CLI surfaces. Every command prints one J
 - `bin/omp-verify`: POSIX sh launcher that resolves its own path and runs `src/cli/main.ts` through Node and tsx.
 - `src/core/`: host-free rules and state (`errors.ts`, `config.ts`).
 - `src/cli/`: control CLI front door (`main.ts`, `output.ts`, `help.ts`, `registry.ts`, `commands/`).
-- `src/drivers/<kind>/`: surface adapters (`src/drivers/cli/` holds the CLI driver; other kinds added in later slices).
+- `src/drivers/<kind>/`: surface adapters (`src/drivers/cli/` holds the CLI driver; `src/drivers/omp/` holds the omp RPC frame decoder, isolation argument/env builder, run host, host socket client, binary resolver and evidence record helpers).
+- `src/drivers/tmux/`: tmux lane adapter (server per run, keys, pane capture, settle loop).
+- `src/drivers/process/`: process helpers. `proc-identity.ts` reads `/proc/<pid>/stat` field 22 for the recorded start time; this is Linux-only.
 - `tests/`: tests and shared helpers.
+- `tests/fakes/`: scripted fake omp executable and JSON scenarios for Seam A (`--omp-bin tests/fakes/fake-omp`).
 
 ## Test tiers
 
@@ -24,7 +27,7 @@ Shared verification toolkit for omp and CLI surfaces. Every command prints one J
 - Rule tests live in `tests/core/` and cover pure rules such as config discovery and version pin comparison.
 - Live smoke checks against real omp are manual acceptance checks recorded in `docs/verification/`.
 
-Tests use `node:test` and `node:assert/strict`. Every test sets `OMP_VERIFY_HOME` and `OMP_VERIFY_PROFILES_DIR` to temp directories.
+Tests use `node:test` and `node:assert/strict`. Every test sets `OMP_VERIFY_HOME` and `OMP_VERIFY_PROFILES_DIR` to temp directories. `OMP_VERIFY_BACKSTOP_GRACE_SEC` is a test seam that overrides the run host's 30 s wall-clock backstop grace when set to a positive finite number.
 
 ## References
 

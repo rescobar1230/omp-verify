@@ -1,16 +1,51 @@
-import { rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   buildPlan,
   executePlan,
+  identityStatus,
   type CleanupPorts,
 } from "../../core/cleanup-plan.ts";
 import { VerifyError } from "../../core/errors.ts";
 import { isValidRunId, readRun, runRoot, writeRunState } from "../../core/run-store.ts";
+import { appendAndRebuild } from "../../drivers/omp/record.ts";
+import { groupAlive, procIdentity } from "../../drivers/process/proc-identity.ts";
 import { register } from "../registry.ts";
 
-const NOT_SUPPORTED = "process cleanup is not supported in this driver version";
+function summaryLacksEndedAt(evidenceDir: string): boolean {
+  const path = join(evidenceDir, "summary.json");
+  if (!existsSync(path)) {
+    return true;
+  }
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return true;
+    }
+    return typeof (parsed as Record<string, unknown>).endedAt !== "string";
+  } catch {
+    return true;
+  }
+}
+
+function killTmuxServer(socket: string): "killed" | "no_server" {
+  const result = spawnSync("tmux", ["-L", socket, "kill-server"], { encoding: "utf8" });
+  if (result.error !== undefined) {
+    return "no_server";
+  }
+  if (result.status === 0) {
+    return "killed";
+  }
+  const output = `${result.stderr ?? ""}\n${result.stdout ?? ""}`;
+  if (/no server running|error connecting/i.test(output)) {
+    return "no_server";
+  }
+  const detail = output.trim().length > 0 ? output.trim() : `exit code ${result.status ?? "null"}`;
+  throw new Error(`tmux -L ${socket} kill-server failed: ${detail}`);
+}
 
 register({
   path: ["cleanup"],
@@ -26,7 +61,8 @@ register({
       name: "--dry-run",
       type: "boolean",
       default: false,
-      description: "Show the cleanup plan only; removes nothing",
+      description:
+        "Show the cleanup plan only: stops only recorded processes and the run's own tmux server; removes nothing",
     },
   ],
   examples: [
@@ -60,26 +96,59 @@ register({
     const runDir = join(root, "runs", runId);
 
     const plan = buildPlan(state, runDir, profilesDir);
-    if (dryRun) {
-      return { runId: state.runId, plan, done: false, evidenceDir: state.evidenceDir };
-    }
-
     const ports: CleanupPorts = {
-      kill() {
-        throw new Error(NOT_SUPPORTED);
+      identity: procIdentity,
+      signalGroup(pgid, signal) {
+        process.kill(-pgid, signal);
       },
-      isAlive() {
-        return true;
+      groupAlive,
+      async sleep(ms) {
+        await delay(ms);
       },
-      killTmuxServer() {
-        throw new Error(NOT_SUPPORTED);
-      },
+      killTmuxServer,
       removeDir(path) {
         rmSync(path, { recursive: true, force: true });
       },
     };
 
-    const { failures } = executePlan(plan, ports);
+    if (dryRun) {
+      if (state.kind === "omp") {
+        return {
+          runId: state.runId,
+          plan,
+          done: false,
+          evidenceDir: state.evidenceDir,
+          wouldStop: plan.kill.map((entry) => {
+            const identity = identityStatus(entry, ports);
+            return {
+              pid: entry.pid,
+              role: entry.role,
+              alive: identity !== "gone",
+              identity,
+            };
+          }),
+          wouldKillTmux: plan.tmux.map((entry) => entry.socket),
+        };
+      }
+      return { runId: state.runId, plan, done: false, evidenceDir: state.evidenceDir };
+    }
+
+    const { failures, stopped, skipped } = await executePlan(plan, ports);
+    if (state.kind === "omp" && state.cleanedAt === undefined) {
+      const hostMatches = plan.kill.some(
+        (entry) => entry.role === "host" && identityStatus(entry, ports) === "match",
+      );
+      if (!hostMatches) {
+        if (summaryLacksEndedAt(state.evidenceDir)) {
+          appendAndRebuild(state, {
+            type: "assertion",
+            name: "stopped by cleanup",
+            passed: false,
+          });
+        }
+        appendAndRebuild(state, { type: "cleanup", stopped, skipped });
+      }
+    }
     if (failures.length > 0) {
       const detail = failures.map((failure) => `${failure.target}: ${failure.error}`).join("; ");
       throw new VerifyError(
@@ -93,6 +162,16 @@ register({
     if (state.cleanedAt === undefined) {
       writeRunState(root, { ...state, cleanedAt: new Date().toISOString() });
     }
-    return { runId: state.runId, plan, done: true, evidenceDir: state.evidenceDir };
+    const data: Record<string, unknown> = {
+      runId: state.runId,
+      plan,
+      done: true,
+      evidenceDir: state.evidenceDir,
+    };
+    if (state.kind === "omp") {
+      data.stopped = stopped;
+      data.skipped = skipped;
+    }
+    return data;
   },
 });

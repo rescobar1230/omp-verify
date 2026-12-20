@@ -101,6 +101,7 @@ register({
       evidenceDir: state.evidenceDir,
       files: listEvidenceFiles(state.evidenceDir),
       summary: readSummary(state.evidenceDir, state.runId),
+      cleaned: state.cleanedAt !== undefined,
     };
   },
 });

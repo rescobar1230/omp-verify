@@ -1,0 +1,51 @@
+{
+  "version": "19.4.0",
+  "ready": {},
+  "responses": {
+    "negotiate_protocol": { "success": true, "data": { "protocolVersion": 2 } },
+    "set_subagent_subscription": { "success": true, "data": null },
+    "get_available_models": {
+      "success": true,
+      "data": {
+        "models": [
+          {
+            "provider": "anthropic",
+            "id": "claude-haiku-4-5",
+            "name": "Claude Haiku 4.5",
+            "reasoning": true
+          }
+        ]
+      }
+    },
+    "set_model": { "success": true, "data": {} },
+    "prompt": { "success": true, "data": null }
+  },
+  "onPrompt": [
+    [
+      {
+        "frame": {
+          "type": "agent_end",
+          "isTerminal": true,
+          "messages": [
+            {
+              "role": "assistant",
+              "content": [{ "type": "text", "text": "hi from fake" }]
+            }
+          ]
+        }
+      },
+      {
+        "frame": {
+          "type": "prompt_result",
+          "id": "{{id}}",
+          "agentInvoked": true,
+          "status": "completed",
+          "sessionSettled": false
+        }
+      },
+      { "delayMs": 300 },
+      { "frame": { "type": "session_settled" } }
+    ]
+  ],
+  "onStdinClose": { "exitCode": 0 }
+}
