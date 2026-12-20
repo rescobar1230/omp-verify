@@ -33,6 +33,11 @@ export interface FakeScenario {
   ignoreSigterm?: boolean;
   createProfileDir?: boolean;
   maxTimeBehaviour?: "ignore" | "exit"; // "exit": exit 0 once --max-time seconds elapsed
+  tui?: {
+    initial: string[];
+    onInput: { match: string; print: string[]; delayMs?: number }[];
+    redrawEveryMs?: number;
+  };
 }
 
 const DEFAULT_READY: Record<string, unknown> = {
@@ -191,6 +196,58 @@ async function main(): Promise<void> {
     if (profilesDir !== undefined && profilesDir.length > 0) {
       mkdirSync(join(profilesDir, profileValue, "agent"), { recursive: true });
     }
+  }
+
+  const modeIndex = argv.indexOf("--mode");
+  const rpcMode = modeIndex !== -1 && argv[modeIndex + 1] === "rpc";
+  if (!rpcMode) {
+    const tui = scenario.tui;
+    const initial = tui?.initial ?? ["fake omp ready"];
+    for (const line of initial) {
+      process.stdout.write(`${line}\n`);
+    }
+    const redrawEveryMs = tui?.redrawEveryMs;
+    if (redrawEveryMs !== undefined && redrawEveryMs > 0) {
+      let clock = 0;
+      setInterval(() => {
+        clock += 1;
+        process.stdout.write(`clock: ${clock}\n`);
+      }, redrawEveryMs);
+    }
+    const inputs = tui?.onInput ?? [];
+    const printLines = (lines: string[]): void => {
+      for (const line of lines) {
+        process.stdout.write(`${line}\n`);
+      }
+    };
+    let tuiBuffer = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk: string) => {
+      tuiBuffer += chunk;
+      let newline = tuiBuffer.indexOf("\n");
+      while (newline !== -1) {
+        const line = tuiBuffer.slice(0, newline);
+        tuiBuffer = tuiBuffer.slice(newline + 1);
+        if (line.length > 0) {
+          record({ event: "stdin", line });
+          for (const input of inputs) {
+            if (!line.includes(input.match)) {
+              continue;
+            }
+            if (input.delayMs !== undefined && input.delayMs > 0) {
+              setTimeout(() => printLines(input.print), input.delayMs);
+            } else {
+              printLines(input.print);
+            }
+          }
+        }
+        newline = tuiBuffer.indexOf("\n");
+      }
+    });
+    process.stdin.on("end", () => {
+      exitWith(0);
+    });
+    return;
   }
 
   if (scenario.ready === false) {

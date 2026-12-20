@@ -5,6 +5,8 @@ export interface IsolationInput {
   maxCostUsd: number;
   maxTimeSec: number;
   lane: "rpc" | "tmux";
+  model?: string;
+  thinking?: string;
 }
 
 export function profileName(runId: string): string {
@@ -28,6 +30,14 @@ export function ompArgs(input: IsolationInput): string[] {
     "--max-time",
     String(input.maxTimeSec),
   );
+  if (input.lane === "tmux") {
+    args.push(
+      "--model",
+      input.model ?? "haiku",
+      "--thinking",
+      input.thinking ?? "high",
+    );
+  }
   return args;
 }
 

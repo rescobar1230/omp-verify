@@ -181,7 +181,7 @@ register({
       );
     }
     const root = runRoot(ctx.env);
-    const state = loadOmpRun(root, runId, ["rpc"]);
+    const state = loadOmpRun(root, runId, ["rpc", "tmux"]);
     const events = readEvents(state.evidenceDir);
     const presentPromptIds = promptIdsPresent(events);
     if (prompt !== null && !presentPromptIds.includes(prompt)) {

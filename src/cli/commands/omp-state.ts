@@ -157,7 +157,7 @@ register({
           "omp-verify omp state --help",
         );
       }
-      const historyState = loadOmpRun(root, runId, ["rpc"]);
+      const historyState = loadOmpRun(root, runId, ["rpc", "tmux"]);
       const snapshots = readEvents(historyState.evidenceDir)
         .filter((event) => event.type === "state_snapshot")
         .map((event) => ({

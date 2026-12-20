@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,12 +15,18 @@ import {
 import { resolveCaps } from "../../drivers/omp/caps.ts";
 import { extensionStatus, resolveExtensions } from "../../drivers/omp/extensions.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
-import { ompArgs, profileName } from "../../drivers/omp/isolation.ts";
+import { ompArgs, ompEnv, profileName } from "../../drivers/omp/isolation.ts";
 import { selectModel, type ListedModel } from "../../drivers/omp/model-select.ts";
 import { resolveOmpBin } from "../../drivers/omp/omp-bin.ts";
 import { readEvents, recordEvent } from "../../drivers/omp/record.ts";
 import { procIdentity } from "../../drivers/process/proc-identity.ts";
-import { register } from "../registry.ts";
+import {
+  killServer,
+  newSession,
+  tmuxAvailable,
+  type TmuxTarget,
+} from "../../drivers/tmux/tmux.ts";
+import { register, type CommandContext, type ParsedArgs } from "../registry.ts";
 
 const RUN_HOST_PATH = fileURLToPath(new URL("../../drivers/omp/run-host.ts", import.meta.url));
 const RUN_HOST_CONFIG_ENV = "OMP_VERIFY_RUN_HOST_CONFIG";
@@ -169,6 +175,171 @@ function startupExtensionErrors(
   return errors;
 }
 
+function procPgid(pid: number): number {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const commEnd = stat.lastIndexOf(")");
+    if (commEnd === -1) {
+      return pid;
+    }
+    const fields = stat.slice(commEnd + 2).split(" ");
+    const pgid = Number(fields[2]);
+    return Number.isInteger(pgid) && pgid > 0 ? pgid : pid;
+  } catch {
+    return pid;
+  }
+}
+
+async function launchTmuxLane(
+  args: ParsedArgs,
+  ctx: CommandContext,
+  root: string,
+  runId: string,
+): Promise<unknown> {
+  const cols = typeof args.options["--cols"] === "number" ? args.options["--cols"] : 200;
+  const rows = typeof args.options["--rows"] === "number" ? args.options["--rows"] : 50;
+  if (!Number.isInteger(cols) || cols <= 0) {
+    throw new VerifyError(
+      "usage",
+      `--cols must be a positive integer, got: ${cols}`,
+      "omp-verify omp launch --help",
+    );
+  }
+  if (!Number.isInteger(rows) || rows <= 0) {
+    throw new VerifyError(
+      "usage",
+      `--rows must be a positive integer, got: ${rows}`,
+      "omp-verify omp launch --help",
+    );
+  }
+  if (tmuxAvailable() === null) {
+    throw new VerifyError(
+      "precondition",
+      "tmux is not available: tmux -V failed",
+      "install tmux (apt install tmux)",
+    );
+  }
+
+  const rawExtensions = args.options["--extension"];
+  const extensionOptions = Array.isArray(rawExtensions)
+    ? rawExtensions.filter((value): value is string => typeof value === "string")
+    : [];
+  const configExtensionInput =
+    ctx.config !== null && ctx.configPath !== null
+      ? {
+          paths: ctx.config.launch?.extensions ?? [],
+          repoRoot: repoRootFor(ctx.configPath),
+          configPath: ctx.configPath,
+        }
+      : null;
+  const extensionSpecs = resolveExtensions({
+    options: extensionOptions,
+    cwd: ctx.cwd,
+    config: configExtensionInput,
+  });
+
+  const caps = resolveCaps(
+    {
+      maxCost: args.options["--max-cost"],
+      maxTime: args.options["--max-time"],
+    },
+    ctx.config !== null && ctx.configPath !== null
+      ? {
+          maxCostUsd: ctx.config.launch?.maxCostUsd,
+          maxTimeSec: ctx.config.launch?.maxTimeSec,
+          path: ctx.configPath,
+        }
+      : null,
+  );
+  const ompBinOption =
+    typeof args.options["--omp-bin"] === "string" ? args.options["--omp-bin"] : null;
+  const ompBin = resolveOmpBin(ompBinOption, ctx.env);
+  const ompVersion = await checkOmpVersion(ompBin, ctx.env);
+
+  const optionModel =
+    typeof args.options["--model"] === "string" ? args.options["--model"] : null;
+  const optionThinking =
+    typeof args.options["--thinking"] === "string" ? args.options["--thinking"] : null;
+  const configModel =
+    typeof ctx.config?.launch?.model === "string" ? ctx.config.launch.model : null;
+  const configThinking =
+    typeof ctx.config?.launch?.thinking === "string" ? ctx.config.launch.thinking : null;
+  const model = optionModel ?? configModel ?? "haiku";
+  const thinking = optionThinking ?? configThinking ?? "high";
+
+  const configuredProfilesDir = ctx.env.OMP_VERIFY_PROFILES_DIR;
+  const profilesDir =
+    configuredProfilesDir !== undefined && configuredProfilesDir.length > 0
+      ? configuredProfilesDir
+      : join(homedir(), ".omp", "profiles");
+  const profile = join(profilesDir, profileName(runId));
+
+  const state = createRun(root, "omp", runId);
+  const scratchDir = state.scratchDir;
+  const extensions = extensionSpecs.map((spec) => spec.path);
+  const ompArguments = ompArgs({
+    runId,
+    scratchDir,
+    extensions,
+    maxCostUsd: caps.maxCostUsd,
+    maxTimeSec: caps.maxTimeSec,
+    lane: "tmux",
+    model,
+    thinking,
+  });
+  const target: TmuxTarget = { socket: `omp-verify-${runId}`, window: runId };
+  let panePid: number;
+  try {
+    const started = newSession(target, {
+      cwd: scratchDir,
+      env: ompEnv(ctx.env, runId),
+      cols,
+      rows,
+      command: [ompBin, ...ompArguments],
+    });
+    panePid = started.panePid;
+  } catch (error) {
+    try {
+      killServer(target.socket);
+    } catch {
+      // The server never started; nothing left to kill.
+    }
+    throw error;
+  }
+
+  const pgid = procPgid(panePid);
+  const identity = procIdentity(panePid);
+  const pidEntry: RunState["pids"][number] = { pid: panePid, pgid, role: "omp" };
+  if (identity.alive) {
+    pidEntry.startTime = identity.startTime;
+  }
+  state.profile = profile;
+  state.tmux = target;
+  state.pids.push(pidEntry);
+  state.omp = {
+    lane: "tmux",
+    bin: ompBin,
+    version: ompVersion,
+    args: ompArguments,
+    profileName: profileName(runId),
+    socket: null,
+    extensions: extensionStatus(extensionSpecs, []).extensions,
+    caps,
+  };
+  writeRunState(root, state);
+
+  return {
+    runId,
+    lane: "tmux",
+    tmux: { socket: target.socket, window: target.window },
+    profile,
+    scratchDir,
+    evidenceDir: state.evidenceDir,
+    pids: [{ pid: panePid, pgid, role: "omp" }],
+    ompArgs: ompArguments,
+  };
+}
+
 function addRecordedPid(state: RunState, pid: number, role: string): void {
   const identity = procIdentity(pid);
   state.pids.push({
@@ -251,6 +422,25 @@ register({
         "Maximum wall-clock seconds (defaults to launch.maxTimeSec from repo config, else 600 s); the run host stops omp at maxTimeSec + 30 s grace",
     },
     {
+      name: "--lane",
+      type: "string",
+      default: "rpc",
+      description:
+        "Driver lane: rpc drives omp over the protocol behind a detached run host; tmux runs omp's terminal UI in a dedicated detached tmux server and window (no run host, so no wall-clock backstop; omp's own --max-time and cleanup bound it)",
+    },
+    {
+      name: "--cols",
+      type: "number",
+      default: 200,
+      description: "tmux lane: pane width in columns",
+    },
+    {
+      name: "--rows",
+      type: "number",
+      default: 50,
+      description: "tmux lane: pane height in rows",
+    },
+    {
       name: "--startup-timeout",
       type: "number",
       default: 30,
@@ -265,6 +455,18 @@ register({
   async run(args, ctx) {
     const root = runRoot(ctx.env);
     const runId = newRunId(new Date(), () => randomBytes(3).toString("hex"));
+    const lane =
+      typeof args.options["--lane"] === "string" ? args.options["--lane"] : "rpc";
+    if (lane !== "rpc" && lane !== "tmux") {
+      throw new VerifyError(
+        "usage",
+        `Unknown --lane value: ${lane}; expected rpc or tmux`,
+        "omp-verify omp launch --help",
+      );
+    }
+    if (lane === "tmux") {
+      return await launchTmuxLane(args, ctx, root, runId);
+    }
     const runDir = join(root, "runs", runId);
     const socketPath = join(runDir, "host.sock");
     const socketBytes = Buffer.byteLength(socketPath);
