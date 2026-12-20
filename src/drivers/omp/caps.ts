@@ -23,7 +23,7 @@ export function nextBackstopDelayMs(deadlineMs: number, nowMs: number): number {
   return Math.min(remainingMs, MAX_TIMER_DELAY_MS);
 }
 
-function isPositiveFinite(value: unknown): value is number {
+export function isPositiveFinite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
