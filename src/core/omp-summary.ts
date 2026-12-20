@@ -28,8 +28,13 @@ export function summarizeOmpRun(
     });
   const exitCode =
     ompExit !== undefined && typeof ompExit.code === "number" ? ompExit.code : null;
+  const cleanup = [...events].reverse().find((event) => event.type === "cleanup");
   const endedAt =
-    ompExit !== undefined && typeof ompExit.at === "string" ? ompExit.at : null;
+    ompExit !== undefined && typeof ompExit.at === "string"
+      ? ompExit.at
+      : cleanup !== undefined && typeof cleanup.at === "string"
+        ? cleanup.at
+        : null;
   return {
     runId: state.runId,
     driver: "omp",
