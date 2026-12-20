@@ -123,6 +123,7 @@ test("Story 8: omp launch --lane tmux starts omp in a dedicated detached tmux wi
     "profile",
     "runId",
     "scratchDir",
+    "skills",
     "tmux",
   ]);
   const id = launchData.runId as string;

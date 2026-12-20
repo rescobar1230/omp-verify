@@ -14,6 +14,7 @@ import {
 } from "../../core/run-store.ts";
 import { resolveCaps } from "../../drivers/omp/caps.ts";
 import { extensionStatus, resolveExtensions } from "../../drivers/omp/extensions.ts";
+import { resolveSkills, copySkills, type SkillCopy, type SkillSpec } from "../../drivers/omp/skills.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
 import { ompArgs, ompEnv, profileName } from "../../drivers/omp/isolation.ts";
 import { selectModel, type ListedModel } from "../../drivers/omp/model-select.ts";
@@ -175,6 +176,19 @@ function startupExtensionErrors(
   return errors;
 }
 
+function copySkillsForRun(
+  specs: SkillSpec[],
+  scratchDir: string,
+  runId: string,
+): SkillCopy[] {
+  try {
+    return copySkills(specs, scratchDir);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new VerifyError("precondition", message, `omp-verify cleanup --run ${runId}`);
+  }
+}
+
 function procPgid(pid: number): number {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -237,6 +251,23 @@ async function launchTmuxLane(
     cwd: ctx.cwd,
     config: configExtensionInput,
   });
+  const rawSkills = args.options["--skill"];
+  const skillOptions = Array.isArray(rawSkills)
+    ? rawSkills.filter((value): value is string => typeof value === "string")
+    : [];
+  const configSkillInput =
+    ctx.config !== null && ctx.configPath !== null
+      ? {
+          paths: ctx.config.launch?.skills ?? [],
+          repoRoot: repoRootFor(ctx.configPath),
+          configPath: ctx.configPath,
+        }
+      : null;
+  const skillSpecs = resolveSkills({
+    options: skillOptions,
+    cwd: ctx.cwd,
+    config: configSkillInput,
+  });
 
   const caps = resolveCaps(
     {
@@ -276,6 +307,7 @@ async function launchTmuxLane(
 
   const state = createRun(root, "omp", runId);
   const scratchDir = state.scratchDir;
+  const skillCopies = copySkillsForRun(skillSpecs, scratchDir, runId);
   const extensions = extensionSpecs.map((spec) => spec.path);
   const ompArguments = ompArgs({
     runId,
@@ -324,9 +356,11 @@ async function launchTmuxLane(
     profileName: profileName(runId),
     socket: null,
     extensions: extensionStatus(extensionSpecs, []).extensions,
+    skills: skillCopies,
     caps,
   };
   writeRunState(root, state);
+  await recordEvent(root, state, { type: "skills", skills: skillCopies });
 
   return {
     runId,
@@ -337,6 +371,7 @@ async function launchTmuxLane(
     evidenceDir: state.evidenceDir,
     pids: [{ pid: panePid, pgid, role: "omp" }],
     ompArgs: ompArguments,
+    skills: skillCopies,
   };
 }
 
@@ -406,6 +441,13 @@ register({
       default: [],
       description:
         "Extension directory or file to load into the isolated omp (repeatable; relative paths resolve against the working directory)",
+    },
+    {
+      name: "--skill",
+      type: "string[]",
+      default: [],
+      description:
+        "Skill directory under test to copy into the scratch project's .omp/skills/ (repeatable)",
     },
     {
       name: "--max-cost",
@@ -495,6 +537,23 @@ register({
       cwd: ctx.cwd,
       config: configExtensionInput,
     });
+    const rawSkills = args.options["--skill"];
+    const skillOptions = Array.isArray(rawSkills)
+      ? rawSkills.filter((value): value is string => typeof value === "string")
+      : [];
+    const configSkillInput =
+      ctx.config !== null && ctx.configPath !== null
+        ? {
+            paths: ctx.config.launch?.skills ?? [],
+            repoRoot: repoRootFor(ctx.configPath),
+            configPath: ctx.configPath,
+          }
+        : null;
+    const skillSpecs = resolveSkills({
+      options: skillOptions,
+      cwd: ctx.cwd,
+      config: configSkillInput,
+    });
 
     const caps = resolveCaps(
       {
@@ -533,6 +592,7 @@ register({
     writeRunState(root, state);
 
     const scratchDir = state.scratchDir;
+    const skillCopies = copySkillsForRun(skillSpecs, scratchDir, runId);
     const ompArguments = ompArgs({
       runId,
       scratchDir,
@@ -762,6 +822,7 @@ register({
                 profileName: profileName(runId),
                 socket: socketPath,
                 extensions: status.extensions,
+                skills: skillCopies,
                 caps,
                 model,
               };
@@ -778,6 +839,17 @@ register({
                 throw new VerifyError(
                   "precondition",
                   `Run host failed to record extension status: ${extensionsRecord.message}`,
+                  "omp-verify doctor",
+                );
+              }
+              const skillsRecord = await hostRequest(socketPath, {
+                op: "record",
+                event: { type: "skills", skills: skillCopies },
+              });
+              if (!skillsRecord.ok) {
+                throw new VerifyError(
+                  "precondition",
+                  `Run host failed to record skill copies: ${skillsRecord.message}`,
                   "omp-verify doctor",
                 );
               }
@@ -815,6 +887,7 @@ register({
                 protocolVersion: 2,
                 extensions: status.extensions,
                 unexpected: status.unexpected,
+                skills: skillCopies,
                 caps,
                 model,
               };

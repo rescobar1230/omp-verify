@@ -54,6 +54,7 @@ export interface RunState {
     profileName: string;
     socket: string | null;
     extensions: ExtensionStatus[];
+    skills?: { path: string; source: "config" | "option"; name: string; copiedTo: string }[];
     caps?: Caps;
     model?: {
       provider: string;
