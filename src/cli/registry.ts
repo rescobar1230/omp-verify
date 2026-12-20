@@ -28,6 +28,7 @@ export interface CommandContext {
 export interface ParsedArgs {
   positionals: string[];
   options: Record<string, unknown>;
+  sequence: { name: string; value: unknown }[];
 }
 
 export interface GroupEntry {
