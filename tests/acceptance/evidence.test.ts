@@ -208,3 +208,56 @@ test("Story 15: top-level and command help list evidence and cleanup with option
     assert.ok(cleanupData.examples.length > 0);
   });
 });
+
+test("Story 14: evidence --run rejects a non-segment run id before reading outside runs", async () => {
+  await withTempDir(async (dir) => {
+    const { home, caller, env } = await setup(dir);
+    const outside = join(home, "x");
+    mkdirSync(join(outside, "evidence"), { recursive: true });
+    writeFileSync(
+      join(outside, "evidence", "summary.json"),
+      JSON.stringify({ runId: "../x", passed: true }),
+    );
+    writeFileSync(
+      join(outside, "state.json"),
+      JSON.stringify({
+        runId: "../x",
+        kind: "cli",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        scratchDir: join(outside, "scratch"),
+        evidenceDir: join(outside, "evidence"),
+        pids: [],
+        tmux: null,
+        profile: null,
+      }),
+    );
+
+    for (const badId of ["", ".", "..", "../x", "a/b", "a\\b"]) {
+      const result = await spawnCli(["evidence", "--run", badId], { cwd: caller, env });
+      assert.equal(result.code, 2, `${JSON.stringify(badId)}: ${result.stdout}`);
+      const body = parseJsonObject(result.stdout);
+      assert.equal(body.ok, false);
+      const error = body.error as unknown as { code: string; message: string; fix: string };
+      assert.equal(error.code, "precondition");
+      assert.equal(error.fix, "omp-verify evidence --list");
+    }
+  });
+});
+
+test("Story 11: evidence --run refuses state.json whose runId differs from the requested id", async () => {
+  await withTempDir(async (dir) => {
+    const { caller, env } = await setup(dir);
+    const run = await createRun(caller, env);
+    editState(run.runDir, { runId: "ov-tampered" });
+
+    const result = await spawnCli(["evidence", "--run", run.runId], { cwd: caller, env });
+
+    assert.equal(result.code, 2, result.stdout + result.stderr);
+    const body = parseJsonObject(result.stdout);
+    assert.equal(body.ok, false);
+    const error = body.error as unknown as { code: string; message: string; fix: string };
+    assert.equal(error.code, "precondition");
+    assert.ok(error.message.includes("ov-tampered"), error.message);
+    assert.equal(error.fix, "omp-verify evidence --list");
+  });
+});
