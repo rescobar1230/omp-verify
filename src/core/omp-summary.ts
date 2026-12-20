@@ -103,7 +103,10 @@ export function summarizeOmpRun(
     endedAt,
     commands,
     assertions,
-    passed: exitCode === 0 && assertions.every((assertion) => assertion.passed),
+    passed:
+      state.omp?.lane === "tmux"
+        ? assertions.every((assertion) => assertion.passed)
+        : exitCode === 0 && assertions.every((assertion) => assertion.passed),
     ompVersion: state.omp?.version ?? null,
     model,
     spendUsd,

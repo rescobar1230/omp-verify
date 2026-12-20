@@ -141,10 +141,16 @@ export function loadOmpRun(
   }
   const lane = state.omp?.lane;
   if (lane === undefined || !lanes.includes(lane)) {
+    const fix =
+      lane === "tmux"
+        ? `omp-verify omp screen --run ${runId}`
+        : lane === "rpc" && lanes.includes("tmux") && !lanes.includes("rpc")
+          ? `omp-verify omp prompt --run ${runId}`
+          : "omp-verify evidence --list";
     throw new VerifyError(
       "usage",
       `Run ${runId} has omp lane ${lane === undefined ? "unknown" : `"${lane}"`}, expected ${lanes.join(" or ")}`,
-      "omp-verify evidence --list",
+      fix,
     );
   }
   return state;

@@ -200,6 +200,74 @@ test("Story 9: summarizeOmpRun takes the last spend value and one failed asserti
   assert.equal(nullLastSpend.passed, true);
 });
 
+function makeTmuxState(): RunState {
+  const state = makeState();
+  state.tmux = { socket: "omp-verify-ov-1", window: "ov-1" };
+  state.omp = {
+    lane: "tmux",
+    bin: "/fake/omp",
+    version: "19.4.0",
+    args: [],
+    profileName: "omp-verify-ov-1",
+    socket: null,
+    extensions: [],
+  };
+  return state;
+}
+
+test("Story 8: summarizeOmpRun judges a tmux run by its recorded assertions only", () => {
+  const failed = summarizeOmpRun(
+    makeTmuxState(),
+    [{ type: "assertion", at: "2026-01-01T00:00:01.000Z", seq: 1, name: "screen: x", passed: false }],
+    "0.1.0",
+  );
+  assert.equal(failed.passed, false);
+
+  const passed = summarizeOmpRun(
+    makeTmuxState(),
+    [
+      { type: "assertion", at: "2026-01-01T00:00:01.000Z", seq: 1, name: "screen: x", passed: true },
+      {
+        type: "omp_exit",
+        at: "2026-01-01T00:00:02.000Z",
+        seq: 2,
+        code: null,
+        signal: null,
+        lane: "tmux",
+        paneExited: true,
+      },
+    ],
+    "0.1.0",
+  );
+  assert.equal(passed.passed, true);
+
+  const none = summarizeOmpRun(makeTmuxState(), [], "0.1.0");
+  assert.equal(none.passed, true);
+
+  const capped = summarizeOmpRun(
+    makeTmuxState(),
+    [
+      { type: "assertion", at: "2026-01-01T00:00:01.000Z", seq: 1, name: "screen: x", passed: true },
+      { type: "cap_hit", at: "2026-01-01T00:00:02.000Z", seq: 2, cap: "time", by: "omp" },
+    ],
+    "0.1.0",
+  );
+  assert.equal(capped.passed, false);
+  assert.deepEqual(capped.assertions, [
+    { name: "screen: x", passed: true },
+    { name: "cap: time", passed: false },
+  ]);
+
+  const rpcMissingExit = summarizeOmpRun(makeState(), [], "0.1.0");
+  assert.equal(rpcMissingExit.passed, false);
+  const rpcExitZero = summarizeOmpRun(
+    makeState(),
+    [{ type: "omp_exit", at: "2026-01-01T00:00:01.000Z", seq: 1, code: 0, signal: null }],
+    "0.1.0",
+  );
+  assert.equal(rpcExitZero.passed, true);
+});
+
 test("Story 11: summarizeOmpRun takes endedAt from the last cleanup event when omp never exited", () => {
   const events: OmpEvent[] = [
     { type: "cleanup", at: "2026-01-01T00:00:05.000Z", seq: 1, stopped: [], skipped: [] },

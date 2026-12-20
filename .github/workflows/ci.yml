@@ -19,4 +19,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: tmux -V || (sudo apt-get update && sudo apt-get install -y tmux)
       - run: npm test

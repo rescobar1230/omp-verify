@@ -62,6 +62,38 @@ test("Story 1: profileName and ompArgs build the isolated RPC command line", () 
   );
 });
 
+test("Story 8: ompArgs for the tmux lane omits RPC flags and passes model and thinking", () => {
+  assert.deepEqual(
+    ompArgs({
+      runId: "ov-tmux",
+      scratchDir: "/runs/ov-tmux/scratch",
+      extensions: ["/ext/a.ts"],
+      maxCostUsd: 0.5,
+      maxTimeSec: 600,
+      lane: "tmux",
+      model: "haiku",
+      thinking: "high",
+    }),
+    [
+      "--profile",
+      "omp-verify-ov-tmux",
+      "--no-extensions",
+      "-e",
+      "/ext/a.ts",
+      "--cwd",
+      "/runs/ov-tmux/scratch",
+      "--max-cost",
+      "0.5",
+      "--max-time",
+      "600",
+      "--model",
+      "haiku",
+      "--thinking",
+      "high",
+    ],
+  );
+});
+
 test("Story 1: ompEnv overrides OMP_PROFILE and strips PI_PROFILE and PI_CODING_AGENT_DIR", () => {
   const source: NodeJS.ProcessEnv = {
     OMP_PROFILE: "default",

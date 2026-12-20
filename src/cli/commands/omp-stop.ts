@@ -1,16 +1,19 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { VerifyError } from "../../core/errors.ts";
 import { summarizeOmpRun } from "../../core/omp-summary.ts";
 import { runRoot } from "../../core/run-store.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
-import { loadOmpRun, readEvents } from "../../drivers/omp/record.ts";
+import { appendAndRebuild, loadOmpRun, readEvents } from "../../drivers/omp/record.ts";
 import { procIdentity } from "../../drivers/process/proc-identity.ts";
+import { killServer, sendKeys } from "../../drivers/tmux/tmux.ts";
 import { register } from "../registry.ts";
 
 register({
   path: ["omp", "stop"],
-  summary: "Stop an omp run by closing omp's stdin and wait for it to exit.",
+  summary:
+    "Stop an omp run: on the rpc lane close omp's stdin and wait for it to exit; on the tmux lane send C-c twice and C-d, wait for the pane process to exit, then kill the run's own tmux server.",
   options: [
     {
       name: "--run",
@@ -23,7 +26,8 @@ register({
       name: "--timeout",
       type: "number",
       default: 10,
-      description: "Seconds to wait for omp to exit after closing stdin before signalling its process group",
+      description:
+        "Seconds to wait: for omp to exit after closing stdin on the rpc lane, or for the pane process to exit after sending keys on the tmux lane",
     },
     {
       name: "--dry-run",
@@ -49,7 +53,7 @@ register({
     const timeoutSec =
       typeof args.options["--timeout"] === "number" ? args.options["--timeout"] : 10;
     const root = runRoot(ctx.env);
-    const state = loadOmpRun(root, runId, ["rpc"]);
+    const state = loadOmpRun(root, runId, ["rpc", "tmux"]);
     if (args.options["--dry-run"] === true) {
       return {
         runId: state.runId,
@@ -78,6 +82,57 @@ register({
         summary = summarizeOmpRun(state, events, ctx.version);
       }
       return { runId: state.runId, alreadyStopped: true, summary };
+    }
+    if (state.omp?.lane === "tmux") {
+      const tmux = state.tmux;
+      if (tmux === null) {
+        throw new VerifyError(
+          "precondition",
+          `Run ${runId} has no tmux window recorded`,
+          `omp-verify evidence --run ${runId}`,
+        );
+      }
+      const deadline = Date.now() + timeoutSec * 1000;
+      for (const key of ["C-c", "C-c", "C-d"]) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          break;
+        }
+        try {
+          sendKeys(tmux, [key], false, { timeoutMs: remaining });
+        } catch {
+          // The server or pane is already gone, or the key call hit the deadline.
+        }
+      }
+      const pane = state.pids.find((entry) => entry.role === "omp");
+      const paneGone = (): boolean => {
+        if (pane === undefined) {
+          return false;
+        }
+        const identity = procIdentity(pane.pid);
+        if (!identity.alive) {
+          return true;
+        }
+        return pane.startTime !== undefined && identity.startTime !== pane.startTime;
+      };
+      while (!paneGone() && Date.now() < deadline) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          break;
+        }
+        await delay(Math.min(100, remaining));
+      }
+      const paneExited = paneGone();
+      killServer(tmux.socket);
+      appendAndRebuild(state, {
+        type: "omp_exit",
+        code: null,
+        signal: null,
+        lane: "tmux",
+        paneExited,
+      });
+      const summary = summarizeOmpRun(state, readEvents(state.evidenceDir), ctx.version);
+      return { runId: state.runId, lane: "tmux", ompExit: null, summary };
     }
     const socket = state.omp?.socket ?? null;
     if (socket === null) {
