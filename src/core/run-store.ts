@@ -31,9 +31,18 @@ export interface RunState {
   createdAt: string;
   scratchDir: string;
   evidenceDir: string;
-  pids: { pid: number; pgid: number; role: string }[];
+  pids: { pid: number; pgid: number; role: string; startTime?: string }[];
   tmux: { socket: string; window: string } | null;
   profile: string | null;
+  omp?: {
+    lane: "rpc" | "tmux";
+    bin: string;
+    version: string;
+    args: string[];
+    profileName: string;
+    socket: string | null;
+    extensions: string[];
+  };
   cleanedAt?: string;
 }
 

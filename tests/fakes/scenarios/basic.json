@@ -1,0 +1,9 @@
+{
+  "version": "19.4.0",
+  "ready": {},
+  "responses": {
+    "negotiate_protocol": { "success": true, "data": { "protocolVersion": 2 } },
+    "set_subagent_subscription": { "success": true, "data": null }
+  },
+  "onStdinClose": { "exitCode": 0 }
+}

@@ -15,8 +15,10 @@ Shared verification toolkit for omp and CLI surfaces. Every command prints one J
 - `bin/omp-verify`: POSIX sh launcher that resolves its own path and runs `src/cli/main.ts` through Node and tsx.
 - `src/core/`: host-free rules and state (`errors.ts`, `config.ts`).
 - `src/cli/`: control CLI front door (`main.ts`, `output.ts`, `help.ts`, `registry.ts`, `commands/`).
-- `src/drivers/<kind>/`: surface adapters (`src/drivers/cli/` holds the CLI driver; other kinds added in later slices).
+- `src/drivers/<kind>/`: surface adapters (`src/drivers/cli/` holds the CLI driver; `src/drivers/omp/` holds the omp RPC frame decoder, isolation argument/env builder, run host, host socket client, binary resolver and evidence record helpers).
+- `src/drivers/process/`: process helpers. `proc-identity.ts` reads `/proc/<pid>/stat` field 22 for the recorded start time; this is Linux-only.
 - `tests/`: tests and shared helpers.
+- `tests/fakes/`: scripted fake omp executable and JSON scenarios for Seam A (`--omp-bin tests/fakes/fake-omp`).
 
 ## Test tiers
 

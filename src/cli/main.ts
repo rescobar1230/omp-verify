@@ -1,9 +1,6 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import "./commands/version.ts";
-import "./commands/cli-run.ts";
-import "./commands/evidence.ts";
-import "./commands/cleanup.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   checkPin,
   findConfig,
@@ -22,6 +19,12 @@ import {
   type OptionSpec,
   type ParsedArgs,
 } from "./registry.ts";
+
+// D38 builds a runtime registry from every command module, so a static import list cannot know them.
+const commandsDir = fileURLToPath(new URL("./commands/", import.meta.url));
+for (const entry of readdirSync(commandsDir).filter((name) => name.endsWith(".ts")).sort()) {
+  await import(pathToFileURL(join(commandsDir, entry)).href);
+}
 
 interface ParsedCli {
   positionals: string[];
