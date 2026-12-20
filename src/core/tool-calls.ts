@@ -13,6 +13,7 @@ export interface ToolCall {
   promptId: string | null;
   subagentId: string | null;
   complete: boolean;
+  via?: "bash";
 }
 
 interface ToolFrame {
@@ -107,6 +108,44 @@ function promptIdBefore(marks: PromptMark[], seq: number): string | null {
   return promptId;
 }
 
+function bashToolCommandCalls(call: ToolCall): ToolCall[] {
+  const result = asRecord(call.result);
+  const details = result === null ? null : asRecord(result.details);
+  const toolCommands = details === null ? undefined : details.toolCommands;
+  if (!Array.isArray(toolCommands)) {
+    return [];
+  }
+  const calls: ToolCall[] = [];
+  toolCommands.forEach((raw, index) => {
+    const entry = asRecord(raw);
+    if (
+      entry === null ||
+      entry.mode !== "execute" ||
+      typeof entry.tool !== "string"
+    ) {
+      return;
+    }
+    calls.push({
+      toolCallId: `${call.toolCallId}#${index}`,
+      name: entry.tool,
+      input: entry.args ?? null,
+      result: null,
+      isError:
+        typeof entry.exitCode === "number"
+          ? entry.exitCode !== 0
+          : call.isError,
+      startedAt: call.startedAt,
+      endedAt: call.endedAt,
+      seq: call.seq,
+      promptId: call.promptId,
+      subagentId: call.subagentId,
+      complete: call.complete,
+      via: "bash",
+    });
+  });
+  return calls;
+}
+
 export function collectToolCalls(events: OmpEvent[]): ToolCall[] {
   const marks = promptMarks(events);
   const entries = new Map<string, CallEntry>();
@@ -178,9 +217,10 @@ export function collectToolCalls(events: OmpEvent[]): ToolCall[] {
   const sorted = [...entries.values()].sort(
     (left, right) => (left.startSeq ?? left.endSeq ?? 0) - (right.startSeq ?? right.endSeq ?? 0),
   );
-  return sorted.map((entry) => {
+  const calls: ToolCall[] = [];
+  for (const entry of sorted) {
     const seq = entry.startSeq ?? entry.endSeq ?? 0;
-    return {
+    const call: ToolCall = {
       toolCallId: entry.toolCallId,
       name: entry.name,
       input: entry.input,
@@ -193,7 +233,12 @@ export function collectToolCalls(events: OmpEvent[]): ToolCall[] {
       subagentId: entry.subagentId,
       complete: entry.complete,
     };
-  });
+    calls.push(call);
+    if (call.complete && call.name === "bash") {
+      calls.push(...bashToolCommandCalls(call));
+    }
+  }
+  return calls;
 }
 
 export type ToolExpectation =
