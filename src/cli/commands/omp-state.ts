@@ -53,6 +53,15 @@ async function getStateData(
   return frame.data;
 }
 
+function isResponseTimeout(context: unknown): boolean {
+  return (
+    typeof context === "object" &&
+    context !== null &&
+    !Array.isArray(context) &&
+    (context as Record<string, unknown>).responseTimeout === true
+  );
+}
+
 function stoppedRunError(runId: string, event: OmpEvent): VerifyError {
   const code = typeof event.code === "number" ? event.code : "null";
   const signal = typeof event.signal === "string" ? ` (signal ${event.signal})` : "";
@@ -187,11 +196,13 @@ register({
         `omp-verify evidence --run ${runId}`,
       );
     }
-    let data: unknown;
+    let data: unknown = undefined;
+    let hasData = false;
     let at = new Date().toISOString();
     let waitResult: { name: string; passed: boolean; detail: string } | null = null;
     if (waitFor === null) {
       data = await fetchState(socket, state, 10000);
+      hasData = true;
       at = new Date().toISOString();
     } else {
       let deadline: number | null = null;
@@ -203,7 +214,22 @@ register({
         }
         const remaining = deadline - Date.now();
         const rpcTimeout = Math.max(1, Math.min(10000, remaining > 0 ? remaining : 1));
-        data = await fetchState(socket, state, rpcTimeout);
+        try {
+          data = await fetchState(socket, state, rpcTimeout);
+          hasData = true;
+        } catch (error) {
+          if (
+            error instanceof VerifyError &&
+            error.code === "check_failed" &&
+            isResponseTimeout(error.context)
+          ) {
+            if (Date.now() < deadline) {
+              continue;
+            }
+            break;
+          }
+          throw error;
+        }
         at = new Date().toISOString();
         const result = checkStateExpectation(toStateView(data), waitFor);
         if (result.passed) {
@@ -219,6 +245,14 @@ register({
         }
       }
       if (waitResult === null) {
+        if (!hasData) {
+          throw new VerifyError(
+            "check_failed",
+            `State expectation failed: state: ${waitFor.text} (no snapshot received before the deadline)`,
+            `omp-verify omp state --run ${state.runId}`,
+            { runId: state.runId },
+          );
+        }
         waitResult = checkStateExpectation(toStateView(data), waitFor);
       }
     }

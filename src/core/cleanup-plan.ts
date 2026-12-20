@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { VerifyError } from "./errors.ts";
-import { isValidRunId, type RunState } from "./run-store.ts";
+import { assertOwnedTmuxSocket, isValidRunId, type RunState } from "./run-store.ts";
 
 export interface CleanupPlan {
   kill: { pid: number; pgid: number; role: string; startTime: string }[];
@@ -127,12 +127,8 @@ export function buildPlan(state: RunState, runDir: string, profilesDir: string):
     });
   }
 
-  if (state.tmux !== null && state.tmux.socket !== `omp-verify-${state.runId}`) {
-    throw new VerifyError(
-      "precondition",
-      `Refusing tmux socket not owned by this run: ${state.tmux.socket}`,
-      "edit the run's state.json or stop the process manually",
-    );
+  if (state.tmux !== null) {
+    assertOwnedTmuxSocket(state.runId, state.tmux.socket);
   }
   const tmux =
     state.tmux === null ? [] : [{ socket: state.tmux.socket, window: state.tmux.window }];

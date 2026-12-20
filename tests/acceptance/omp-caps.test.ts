@@ -434,6 +434,156 @@ test("Story 9: prompt timing out after the backstop recorded cap_hit exits namin
   assert.equal(command?.exitCode, 1);
 });
 
+test("Story 9: cost_cap prompt_result followed by omp exit before session_settled records cap_hit and names the spend cap", async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const cwd = join(dirname(testEnv.home), "caller");
+  mkdirSync(cwd, { recursive: true });
+  const launch = await launchFake({
+    cwd,
+    env: testEnv.env,
+    scenario: scenarioPath("caps-cost-cap-exit.json"),
+  });
+  assert.equal(launch.result.code, 0, launch.result.stdout + launch.result.stderr);
+  const launchData = launch.body.data as Record<string, unknown>;
+  const runId = launchData.runId as string;
+  const runDir = launchData.runDir as string;
+
+  const prompt = await spawnCli(
+    ["omp", "prompt", "--run", runId, "--timeout", "5", "--", "second"],
+    { cwd, env: testEnv.env },
+  );
+  assert.equal(prompt.code, 1, prompt.stdout + prompt.stderr);
+  const body = parseJsonObject(prompt.stdout);
+  assert.equal(body.ok, false);
+  const error = body.error as Record<string, unknown>;
+  assert.equal(error.code, "check_failed");
+  assert.equal(error.message, "spend cap of USD 0.5 reached");
+  assert.equal(
+    error.fix,
+    "raise --max-cost or launch.maxCostUsd, then launch a new run",
+  );
+  const context = error.context as Record<string, unknown>;
+  assert.equal(context.cap, "cost");
+  assert.equal(context.spendUsd, null);
+  assert.equal(context.status, "error");
+  assert.deepEqual(context.error, {
+    message: "spend limit reached",
+    code: "cost_cap",
+    retryable: false,
+  });
+
+  const events = readRecords(join(runDir, "evidence", "events.jsonl"));
+  assert.deepEqual(
+    events.filter((event) => event.type === "spend").map((event) => event.spendUsd),
+    [null],
+  );
+  const capHits = events.filter((event) => event.type === "cap_hit");
+  assert.equal(capHits.length, 1);
+  assert.equal(capHits[0]?.cap, "cost");
+  assert.equal(capHits[0]?.spendUsd, null);
+  const command = events.find(
+    (event) => event.type === "command" && event.command === "prompt",
+  );
+  assert.equal(command?.status, "error");
+  assert.equal(command?.exitCode, 1);
+
+  const summary = readJson(join(runDir, "evidence", "summary.json"));
+  assert.equal(summary.passed, false);
+  assert.equal(summary.spendUsd, null);
+  const assertions = summary.assertions as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    assertions.filter((assertion) => assertion.name === "cap: cost"),
+    [{ name: "cap: cost", passed: false }],
+  );
+});
+
+test("Story 9: cost_cap prompt_result takes precedence over a time cap_hit when omp exits", { timeout: 15000 }, async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const cwd = join(dirname(testEnv.home), "caller");
+  mkdirSync(cwd, { recursive: true });
+  const launch = await launchFake({
+    cwd,
+    env: testEnv.env,
+    args: ["--max-time", "1"],
+    scenario: {
+      version: "19.4.0",
+      ready: {},
+      maxTimeBehaviour: "exit",
+      responses: {
+        negotiate_protocol: { success: true, data: { protocolVersion: 2 } },
+        set_subagent_subscription: { success: true, data: null },
+        get_available_models: {
+          success: true,
+          data: {
+            models: [
+              {
+                provider: "anthropic",
+                id: "claude-haiku-4-5",
+                name: "Claude Haiku 4.5",
+                reasoning: true,
+              },
+            ],
+          },
+        },
+        set_model: { success: true, data: {} },
+        prompt: { success: true, data: null },
+      },
+      onPrompt: [
+        [
+          {
+            frame: {
+              type: "prompt_result",
+              id: "{{id}}",
+              agentInvoked: true,
+              status: "error",
+              sessionSettled: false,
+              error: {
+                message: "spend limit reached",
+                code: "cost_cap",
+                retryable: false,
+              },
+            },
+          },
+        ],
+      ],
+      onStdinClose: { exitCode: 0 },
+    },
+  });
+  assert.equal(launch.result.code, 0, launch.result.stdout + launch.result.stderr);
+  const launchData = launch.body.data as Record<string, unknown>;
+  const runId = launchData.runId as string;
+  const runDir = launchData.runDir as string;
+
+  const prompt = await spawnCli(
+    ["omp", "prompt", "--run", runId, "--timeout", "5", "--", "second"],
+    { cwd, env: testEnv.env },
+  );
+  assert.equal(prompt.code, 1, prompt.stdout + prompt.stderr);
+  const body = parseJsonObject(prompt.stdout);
+  assert.equal(body.ok, false);
+  const error = body.error as Record<string, unknown>;
+  assert.equal(error.code, "check_failed");
+  assert.equal(error.message, "spend cap of USD 0.5 reached");
+  const context = error.context as Record<string, unknown>;
+  assert.equal(context.cap, "cost");
+  assert.equal(context.spendUsd, null);
+
+  const events = readRecords(join(runDir, "evidence", "events.jsonl"));
+  assert.ok(
+    events.some(
+      (event) => event.type === "cap_hit" && event.cap === "time" && event.by === "omp",
+    ),
+    JSON.stringify(events.map((event) => [event.type, event.cap])),
+  );
+  const costHits = events.filter(
+    (event) => event.type === "cap_hit" && event.cap === "cost",
+  );
+  assert.equal(costHits.length, 1);
+  assert.equal(costHits[0]?.spendUsd, null);
+});
+
 test("Story 9: cost_cap prompt_result without session_settled times out naming the spend cap", { timeout: 20000 }, async (t) => {
   const testEnv = ompEnv();
   t.after(() => killRecorded(testEnv.home));

@@ -11,6 +11,7 @@ import { hostRequest } from "../../drivers/omp/host-client.ts";
 import { loadOmpRun, readEvents, recordEvent } from "../../drivers/omp/record.ts";
 import {
   settleStep,
+  toPromptResultFrame,
   type PromptResultFrame,
   type SettleState,
 } from "../../drivers/omp/settle.ts";
@@ -244,6 +245,8 @@ function promptData(
 }
 
 async function recordSpendAndCap(
+  root: string,
+  state: RunState,
   socket: string,
   result: PromptResultFrame | null,
 ): Promise<number | null> {
@@ -264,15 +267,13 @@ async function recordSpendAndCap(
     ) {
       spendUsd = statsData.cost;
     }
-    await hostRequest(socket, {
-      op: "record",
-      event: { type: "spend", spendUsd },
-    });
   }
+  await recordEvent(root, state, { type: "spend", spendUsd });
   if (isCostCap(result)) {
-    await hostRequest(socket, {
-      op: "record",
-      event: { type: "cap_hit", cap: "cost", spendUsd },
+    await recordEvent(root, state, {
+      type: "cap_hit",
+      cap: "cost",
+      spendUsd,
     });
   }
   return spendUsd;
@@ -329,6 +330,35 @@ function findResponseFrameSeq(
     }
   }
   return null;
+}
+
+function findPromptResult(
+  events: OmpEvent[],
+  fromSeq: number,
+  promptId: string,
+): { seq: number; result: PromptResultFrame } | null {
+  let found: { seq: number; result: PromptResultFrame } | null = null;
+  for (const event of events) {
+    if (
+      typeof event.seq !== "number" ||
+      event.seq <= fromSeq ||
+      event.type !== "rpc_out"
+    ) {
+      continue;
+    }
+    const frame = asObject(event.frame);
+    if (
+      frame !== null &&
+      frame.type === "prompt_result" &&
+      frame.id === promptId
+    ) {
+      found = {
+        seq: event.seq,
+        result: toPromptResultFrame(frame, promptId),
+      };
+    }
+  }
+  return found;
 }
 
 function findCommandSeq(events: OmpEvent[], promptId: string): number | null {
@@ -662,25 +692,36 @@ register({
       const seq = commandSeq ?? findCommandSeq(events, promptId);
       if (exit !== null && seq !== null) {
         const toSeq = lastEventSeq(events, seq);
+        const found = findPromptResult(events, seq, promptId);
+        const result = found === null ? null : found.result;
+        const spendUsd =
+          result === null ? null : await recordSpendAndCap(root, state, socket, result);
         const metrics = readPromptMetrics(events, seq, toSeq, answers);
+        const finalText =
+          found === null ? null : extractFinalText(events, seq, found.seq);
         const data = promptData(runId, promptId, startedAt, {
-          agentInvoked: true,
-          status: null,
+          agentInvoked: result === null ? true : result.agentInvoked,
+          status: result === null ? null : result.status,
           sessionSettled: false,
-          finalText: null,
-          error: null,
+          finalText,
+          error: result?.error ?? null,
           fromSeq: seq,
           toSeq,
           metrics,
-          spendUsd: null,
+          spendUsd,
         });
         await recordPromptCommand(root, state, {
           promptId,
-          status: null,
+          status: result === null ? null : result.status,
           sessionSettled: false,
           exitCode: 1,
         });
-        if (hasTimeCapHit(events)) {
+        if (isCostCap(result)) {
+          const maxCostUsd = state.omp?.caps?.maxCostUsd ?? DEFAULT_MAX_COST_USD;
+          throw costCapError(maxCostUsd, data);
+        }
+        const eventsAfter = readEvents(state.evidenceDir);
+        if (hasTimeCapHit(eventsAfter)) {
           const maxTimeSec = state.omp?.caps?.maxTimeSec ?? DEFAULT_MAX_TIME_SEC;
           throw timeCapError(maxTimeSec, data);
         }
@@ -712,7 +753,8 @@ register({
         settleState !== null && settleState.phase === "awaiting_settled"
           ? settleState.result
           : null;
-      const spendUsd = result === null ? null : await recordSpendAndCap(socket, result);
+      const spendUsd =
+        result === null ? null : await recordSpendAndCap(root, state, socket, result);
       const status = result === null ? null : result.status;
       const agentInvoked = result === null ? true : result.agentInvoked;
       const finalText =
@@ -783,7 +825,7 @@ register({
     const result = settleState.result;
     const status = result === null ? null : result.status;
     const sessionSettled = true;
-    const spendUsd = await recordSpendAndCap(socket, result);
+    const spendUsd = await recordSpendAndCap(root, state, socket, result);
     const events = readEvents(state.evidenceDir);
     const toSeq =
       settledSeq ?? findResponseFrameSeq(events, commandSeq, promptId) ?? commandSeq;

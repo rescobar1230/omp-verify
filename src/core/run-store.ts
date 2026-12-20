@@ -27,6 +27,16 @@ export function isValidRunId(runId: string): boolean {
   );
 }
 
+export function assertOwnedTmuxSocket(runId: string, socket: string): void {
+  if (socket !== `omp-verify-${runId}`) {
+    throw new VerifyError(
+      "precondition",
+      `Refusing tmux socket not owned by this run: ${socket}`,
+      "edit the run's state.json or stop the process manually",
+    );
+  }
+}
+
 export interface RunState {
   runId: string;
   kind: "cli" | "omp";

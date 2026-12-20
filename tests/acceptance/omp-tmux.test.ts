@@ -819,12 +819,22 @@ test("Story 8: omp stop sends C-c twice and C-d, waits for the pane to exit, kil
   });
   assert.equal(dry.code, 0, dry.stdout + dry.stderr);
   const dryData = parseJsonObject(dry.stdout).data as Record<string, unknown>;
-  assert.deepEqual(Object.keys(dryData).sort(), ["done", "runId", "wouldStop"]);
+  assert.deepEqual(
+    Object.keys(dryData).sort(),
+    ["done", "runId", "wouldKillTmux", "wouldSendKeys", "wouldStop"],
+  );
+  assert.deepEqual(dryData.wouldSendKeys, ["C-c", "C-c", "C-d"]);
+  assert.deepEqual(dryData.wouldKillTmux, { socket, window: runId });
   const wouldStop = dryData.wouldStop as Array<Record<string, unknown>>;
   assert.equal(wouldStop.length, 1);
   assert.equal(wouldStop[0]?.pid, panePid);
   assert.equal(wouldStop[0]?.role, "omp");
   assert.equal(wouldStop[0]?.alive, true);
+  const serverAfterDry = spawnSync("tmux", ["-L", socket, "has-session"], {
+    encoding: "utf8",
+  });
+  assert.equal(serverAfterDry.status, 0, "dry-run must not kill the tmux server");
+  assert.equal(procIdentity(panePid).alive, true, "dry-run must not send keys or stop the pane");
 
   const stop = await spawnCli(["omp", "stop", "--run", runId, "--timeout", "5"], {
     cwd,
@@ -999,6 +1009,86 @@ test("Story 8: omp stop bounds its deadline and tmux key calls", async (t) => {
   assert.ok(exitEvent, "missing omp_exit event");
   assert.equal(exitEvent.paneExited, false);
   assert.equal(procIdentity(panePid).alive, false, "kill-server must stop the pane");
+});
+
+test("Story 12: omp stop, keys and screen refuse a recorded tmux socket not owned by the run and spare the other server", async (t) => {
+  const testEnv = ompEnv();
+  const cwd = join(dirname(testEnv.home), "caller");
+  mkdirSync(cwd, { recursive: true });
+  const launch = await launchFake({
+    cwd,
+    env: testEnv.env,
+    scenario: TUI_SCENARIO_PATH,
+    args: ["--lane", "tmux", "--cols", "80", "--rows", "24"],
+  });
+  assert.equal(launch.result.code, 0, launch.result.stdout + launch.result.stderr);
+  const data = launch.body.data as Record<string, unknown>;
+  const runId = data.runId as string;
+  const runDir = join(testEnv.home, "runs", runId);
+  const socket = launchSocket(data);
+  const state = readState(runDir);
+  const panePid = (state.pids as Array<Record<string, unknown>>)[0]?.pid as number;
+  const otherSocket = `ov-test-other-${runId}`;
+  const otherStart = spawnSync(
+    "tmux",
+    ["-L", otherSocket, "new-session", "-d", "-s", "other", "sleep", "60"],
+    { encoding: "utf8" },
+  );
+  assert.equal(otherStart.status, 0, otherStart.stderr);
+  t.after(() => {
+    killTmuxServer(otherSocket);
+    killTmuxServer(socket);
+    killRecorded(testEnv.home);
+  });
+  const eventsPath = join(runDir, "evidence", "events.jsonl");
+  const eventsBefore = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8") : null;
+  const tmux = state.tmux as Record<string, unknown>;
+  writeFileSync(
+    join(runDir, "state.json"),
+    JSON.stringify(
+      { ...state, tmux: { ...tmux, socket: otherSocket } },
+      null,
+      2,
+    ),
+  );
+
+  for (const args of [
+    ["omp", "stop", "--run", runId, "--timeout", "1"],
+    ["omp", "keys", "--run", runId, "--", "hello", "Enter"],
+    ["omp", "screen", "--run", runId],
+  ]) {
+    const result = await spawnCli(args, { cwd, env: testEnv.env });
+    assert.equal(result.code, 2, `${args.join(" ")}: ${result.stdout}${result.stderr}`);
+    const body = parseJsonObject(result.stdout);
+    assert.equal(body.ok, false);
+    const error = body.error as { code: string; message: string; fix: string };
+    assert.equal(error.code, "precondition");
+    assert.equal(
+      error.message,
+      `Refusing tmux socket not owned by this run: ${otherSocket}`,
+    );
+    assert.equal(
+      error.fix,
+      "edit the run's state.json or stop the process manually",
+    );
+    const otherCheck = spawnSync(
+      "tmux",
+      ["-L", otherSocket, "has-session", "-t", "other"],
+      { encoding: "utf8" },
+    );
+    assert.equal(
+      otherCheck.status,
+      0,
+      `${args.join(" ")} must leave the other tmux server alive: ${otherCheck.stderr}`,
+    );
+    assert.equal(
+      procIdentity(panePid).alive,
+      true,
+      `${args.join(" ")} must leave the run's pane alive`,
+    );
+  }
+  const eventsAfter = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8") : null;
+  assert.equal(eventsAfter, eventsBefore);
 });
 
 test("Story 12: cleanup stops a tmux run's pane and kills only its own server, leaving ov-test-other running", async (t) => {
