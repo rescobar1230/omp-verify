@@ -1,0 +1,45 @@
+{
+  "version": "19.4.0",
+  "ready": {},
+  "responses": {
+    "negotiate_protocol": { "success": true, "data": { "protocolVersion": 2 } },
+    "set_subagent_subscription": { "success": true, "data": null },
+    "get_available_models": {
+      "success": true,
+      "data": {
+        "models": [
+          {
+            "provider": "anthropic",
+            "id": "claude-haiku-4-5",
+            "name": "Claude Haiku 4.5",
+            "reasoning": true
+          }
+        ]
+      }
+    },
+    "set_model": { "success": true, "data": {} },
+    "get_state": {
+      "success": true,
+      "data": {
+        "contextUsage": { "tokens": 150000, "contextWindow": 200000, "percent": 75 },
+        "queuedMessages": { "steering": [], "followUp": ["first", "second"] },
+        "isSettled": true,
+        "isStreaming": false,
+        "hasPendingAsyncWork": false,
+        "todoPhases": [
+          {
+            "name": "Build",
+            "tasks": [
+              { "content": "Write tests", "status": "completed" },
+              { "content": "Implement", "status": "in_progress" }
+            ]
+          }
+        ],
+        "model": { "provider": "anthropic", "id": "claude-haiku-4-5" },
+        "thinkingLevel": "high",
+        "sessionId": "sess-1"
+      }
+    }
+  },
+  "onStdinClose": { "exitCode": 0 }
+}
