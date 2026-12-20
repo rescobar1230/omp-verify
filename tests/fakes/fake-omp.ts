@@ -6,6 +6,7 @@ export interface FakeResponse {
   data?: unknown;
   error?: string;
   delayMs?: number;
+  before?: FakeStep[];
   then?: FakeStep[];
 }
 
@@ -296,6 +297,7 @@ async function main(): Promise<void> {
     if (responseSpec.delayMs !== undefined && responseSpec.delayMs > 0) {
       await sleep(responseSpec.delayMs);
     }
+    await runSteps(responseSpec.before);
     const success = responseSpec.success !== false;
     const response: Record<string, unknown> = {
       type: "response",

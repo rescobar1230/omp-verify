@@ -104,6 +104,7 @@ test("Story 1: omp launch returns protocolVersion 2 with isolated omp argv and e
   assert.equal(data.protocolVersion, 2);
   assert.deepEqual(Object.keys(data).sort(), [
     "evidenceDir",
+    "extensions",
     "ompArgs",
     "ompVersion",
     "pids",
@@ -113,6 +114,7 @@ test("Story 1: omp launch returns protocolVersion 2 with isolated omp argv and e
     "runId",
     "scratchDir",
     "socket",
+    "unexpected",
   ]);
   assert.equal(typeof data.runId, "string");
   const runId = data.runId as string;

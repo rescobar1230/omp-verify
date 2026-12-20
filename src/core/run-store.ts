@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { ExtensionStatus } from "../drivers/omp/extensions.ts";
 import { VerifyError } from "./errors.ts";
 
 export function isValidRunId(runId: string): boolean {
@@ -41,7 +42,7 @@ export interface RunState {
     args: string[];
     profileName: string;
     socket: string | null;
-    extensions: string[];
+    extensions: ExtensionStatus[];
   };
   cleanedAt?: string;
 }
