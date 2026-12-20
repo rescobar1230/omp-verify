@@ -169,6 +169,37 @@ test("Story 1: summarizeOmpRun fails a nonzero exit, a failed assertion, or a mi
   assert.deepEqual(missingExit.assertions, []);
 });
 
+test("Story 9: summarizeOmpRun takes the last spend value and one failed assertion per distinct cap_hit", () => {
+  const events: OmpEvent[] = [
+    { type: "spend", at: "2026-01-01T00:00:01.000Z", seq: 1, spendUsd: 0.12 },
+    { type: "spend", at: "2026-01-01T00:00:02.000Z", seq: 2, spendUsd: 0.51 },
+    { type: "cap_hit", at: "2026-01-01T00:00:03.000Z", seq: 3, cap: "time", by: "driver" },
+    { type: "cap_hit", at: "2026-01-01T00:00:04.000Z", seq: 4, cap: "cost", spendUsd: 0.51 },
+    { type: "cap_hit", at: "2026-01-01T00:00:05.000Z", seq: 5, cap: "time", by: "omp" },
+    { type: "omp_exit", at: "2026-01-01T00:00:06.000Z", seq: 6, code: 0, signal: null },
+  ];
+  const summary = summarizeOmpRun(makeState(), events, "0.1.0");
+  assert.equal(summary.spendUsd, 0.51);
+  assert.deepEqual(summary.assertions, [
+    { name: "cap: time", passed: false },
+    { name: "cap: cost", passed: false },
+  ]);
+  assert.equal(summary.passed, false);
+
+  const nullLastSpend = summarizeOmpRun(
+    makeState(),
+    [
+      { type: "spend", at: "2026-01-01T00:00:01.000Z", seq: 1, spendUsd: 0.12 },
+      { type: "spend", at: "2026-01-01T00:00:02.000Z", seq: 2, spendUsd: null },
+      { type: "omp_exit", at: "2026-01-01T00:00:03.000Z", seq: 3, code: 0, signal: null },
+    ],
+    "0.1.0",
+  );
+  assert.equal(nullLastSpend.spendUsd, null);
+  assert.deepEqual(nullLastSpend.assertions, []);
+  assert.equal(nullLastSpend.passed, true);
+});
+
 test("Story 11: summarizeOmpRun takes endedAt from the last cleanup event when omp never exited", () => {
   const events: OmpEvent[] = [
     { type: "cleanup", at: "2026-01-01T00:00:05.000Z", seq: 1, stopped: [], skipped: [] },

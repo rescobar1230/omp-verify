@@ -32,6 +32,7 @@ export interface FakeScenario {
   onStdinClose?: { exitCode: number; delayMs?: number } | { ignore: true };
   ignoreSigterm?: boolean;
   createProfileDir?: boolean;
+  maxTimeBehaviour?: "ignore" | "exit"; // "exit": exit 0 once --max-time seconds elapsed
 }
 
 const DEFAULT_READY: Record<string, unknown> = {
@@ -129,6 +130,7 @@ const RECORDED_ENV_VALUE_KEYS: Record<string, true> = {
 };
 
 async function main(): Promise<void> {
+  const processStartedAt = Date.now();
   const scenario = loadScenario();
   const argv = process.argv.slice(2);
   const envKeys = Object.keys(process.env).sort();
@@ -167,6 +169,19 @@ async function main(): Promise<void> {
 
   if (scenario.ignoreSigterm === true) {
     process.on("SIGTERM", () => {});
+  }
+
+  if (scenario.maxTimeBehaviour === "exit") {
+    const maxTimeIndex = argv.indexOf("--max-time");
+    const maxTimeRaw =
+      maxTimeIndex === -1 ? Number.NaN : Number(argv[maxTimeIndex + 1]);
+    if (Number.isFinite(maxTimeRaw) && maxTimeRaw > 0) {
+      const delayMs = Math.max(
+        0,
+        maxTimeRaw * 1000 - (Date.now() - processStartedAt),
+      );
+      setTimeout(() => exitWith(0), delayMs);
+    }
   }
 
   const profileIndex = argv.indexOf("--profile");

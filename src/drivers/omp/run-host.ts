@@ -8,6 +8,7 @@ import { VerifyError } from "../../core/errors.ts";
 import { summarizeOmpRun } from "../../core/omp-summary.ts";
 import { readRun, type RunState } from "../../core/run-store.ts";
 import { FrameDecoder } from "./frame-decoder.ts";
+import { BACKSTOP_GRACE_SEC, capHit, nextBackstopDelayMs, type Caps } from "./caps.ts";
 import type { HostResponse } from "./host-client.ts";
 import { ompEnv } from "./isolation.ts";
 import { readEvents } from "./record.ts";
@@ -24,6 +25,7 @@ export interface RunHostOptions {
   ompBin: string;
   args: string[];
   env: NodeJS.ProcessEnv;
+  caps: Caps;
 }
 
 interface OmpExitInfo {
@@ -62,6 +64,49 @@ function readDriverVersion(): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function backstopGraceSec(env: NodeJS.ProcessEnv): number {
+  const raw = env.OMP_VERIFY_BACKSTOP_GRACE_SEC;
+  if (raw === undefined || raw.length === 0) {
+    return BACKSTOP_GRACE_SEC;
+  }
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : BACKSTOP_GRACE_SEC;
+}
+
+function parseHostCaps(value: unknown): Caps | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const maxCostUsd = record.maxCostUsd;
+  const maxTimeSec = record.maxTimeSec;
+  if (
+    typeof maxCostUsd !== "number" ||
+    !Number.isFinite(maxCostUsd) ||
+    maxCostUsd <= 0 ||
+    typeof maxTimeSec !== "number" ||
+    !Number.isFinite(maxTimeSec) ||
+    maxTimeSec <= 0
+  ) {
+    return null;
+  }
+  const sourceRecord =
+    typeof record.source === "object" &&
+    record.source !== null &&
+    !Array.isArray(record.source)
+      ? (record.source as Record<string, unknown>)
+      : null;
+  const cost = sourceRecord?.cost;
+  const time = sourceRecord?.time;
+  if (
+    (cost !== "option" && cost !== "config" && cost !== "default") ||
+    (time !== "option" && time !== "config" && time !== "default")
+  ) {
+    return null;
+  }
+  return { maxCostUsd, maxTimeSec, source: { cost, time } };
 }
 
 function toHostError(error: unknown, runId: string): HostResponse {
@@ -109,6 +154,9 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
   let answers: UiAnswerEntry[] = [];
   let usedAnswers = new Set<number>();
   let inFlightPromptId: string | null = null;
+  let backstopTimer: NodeJS.Timeout | null = null;
+  let backstopFired = false;
+  let ompSpawnedAt: string | null = null;
   let rpcCounter = 0;
   let pendingRpc = new Map<string, PendingRpc>();
   let exitWaiters = new Set<(info: OmpExitInfo) => void>();
@@ -144,6 +192,10 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
       return;
     }
     shuttingDown = true;
+    if (backstopTimer !== null) {
+      clearTimeout(backstopTimer);
+      backstopTimer = null;
+    }
     for (const waiter of frameWaiters) {
       clearTimeout(waiter.timer);
     }
@@ -365,6 +417,10 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
     if (ompExit !== null) {
       return;
     }
+    if (backstopTimer !== null) {
+      clearTimeout(backstopTimer);
+      backstopTimer = null;
+    }
     if (errBuffer.length > 0) {
       stderrTail = [...stderrTail, errBuffer].slice(-20);
       errBuffer = "";
@@ -372,7 +428,15 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
     ompExit = { code, signal };
     phase = "exited";
     inFlightPromptId = null;
+    const exitAt = new Date().toISOString();
     logEvent("omp_exit", { code, signal });
+    if (
+      !backstopFired &&
+      ompSpawnedAt !== null &&
+      capHit(null, { at: exitAt }, ompSpawnedAt, opts.caps) === "time"
+    ) {
+      logEvent("cap_hit", { cap: "time", by: "omp" });
+    }
     rebuildSummary();
     for (const entry of [...pendingRpc.values()]) {
       entry.reject(
@@ -692,6 +756,55 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
     }
   }
 
+  async function runBackstop(): Promise<void> {
+    backstopTimer = null;
+    if (ompExit !== null || ompPid === null) {
+      return;
+    }
+    backstopFired = true;
+    logEvent("cap_hit", { cap: "time", by: "driver" });
+    try {
+      omp?.stdin.end();
+    } catch {
+      // Stdin already closed.
+    }
+    let exited = await waitForOmpExitWithTimeout(5000);
+    if (!exited && ompExit === null) {
+      try {
+        process.kill(-ompPid, "SIGTERM");
+      } catch {
+        // Process group already gone.
+      }
+      exited = await waitForOmpExitWithTimeout(2000);
+      if (!exited && ompExit === null) {
+        try {
+          process.kill(-ompPid, "SIGKILL");
+        } catch {
+          // Process group already gone.
+        }
+        await waitForOmpExitWithTimeout(2000);
+      }
+    }
+    rebuildSummary();
+    shutdown();
+  }
+
+  function armBackstop(deadlineMs: number): void {
+    if (ompExit !== null || shuttingDown) {
+      return;
+    }
+    const delayMs = nextBackstopDelayMs(deadlineMs, Date.now());
+    if (delayMs <= 0) {
+      backstopTimer = null;
+      void runBackstop();
+      return;
+    }
+    backstopTimer = setTimeout(() => {
+      backstopTimer = null;
+      armBackstop(deadlineMs);
+    }, delayMs);
+  }
+
   function startOmp(): void {
     const child = spawn(opts.ompBin, opts.args, {
       cwd: scratchDir,
@@ -701,6 +814,12 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
     });
     omp = child;
     ompPid = child.pid ?? null;
+    const spawnedMs = Date.now();
+    ompSpawnedAt = new Date(spawnedMs).toISOString();
+    const graceSec = backstopGraceSec(opts.env);
+    const backstopDeadlineMs =
+      spawnedMs + opts.caps.maxTimeSec * 1000 + graceSec * 1000;
+    armBackstop(backstopDeadlineMs);
     const decoder = new FrameDecoder();
     let outBuffer = "";
 
@@ -835,8 +954,12 @@ if (
   ) {
     throw new Error("OMP_VERIFY_RUN_HOST_CONFIG must hold ompBin and string[] args");
   }
+  const caps = parseHostCaps("caps" in config ? config.caps : undefined);
+  if (caps === null) {
+    throw new Error("OMP_VERIFY_RUN_HOST_CONFIG must hold caps");
+  }
   const args: string[] = config.args.map((arg: unknown) => String(arg));
   const env = ompEnv(process.env, runId);
   delete env[RUN_HOST_CONFIG_ENV];
-  await runHost({ root, runId, ompBin: config.ompBin, args, env });
+  await runHost({ root, runId, ompBin: config.ompBin, args, env, caps });
 }

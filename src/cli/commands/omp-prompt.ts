@@ -2,6 +2,11 @@ import { randomBytes } from "node:crypto";
 import { VerifyError } from "../../core/errors.ts";
 import type { OmpEvent } from "../../core/omp-summary.ts";
 import { runRoot, type RunState } from "../../core/run-store.ts";
+import {
+  DEFAULT_MAX_COST_USD,
+  DEFAULT_MAX_TIME_SEC,
+  isCostCap,
+} from "../../drivers/omp/caps.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
 import { loadOmpRun, readEvents, recordEvent } from "../../drivers/omp/record.ts";
 import {
@@ -20,6 +25,36 @@ function asObject(value: unknown): Record<string, unknown> | null {
 
 function remainingMs(deadlineMs: number): number {
   return Math.max(1, deadlineMs - Date.now());
+}
+
+function timeCapError(
+  maxTimeSec: number,
+  data: Record<string, unknown>,
+): VerifyError {
+  return new VerifyError(
+    "check_failed",
+    `wall-clock cap of ${String(maxTimeSec)} s reached`,
+    "raise --max-time or launch.maxTimeSec, then launch a new run",
+    { ...data, cap: "time" },
+  );
+}
+
+function costCapError(
+  maxCostUsd: number,
+  data: Record<string, unknown>,
+): VerifyError {
+  return new VerifyError(
+    "check_failed",
+    `spend cap of USD ${String(maxCostUsd)} reached`,
+    "raise --max-cost or launch.maxCostUsd, then launch a new run",
+    { ...data, cap: "cost" },
+  );
+}
+
+function hasTimeCapHit(events: OmpEvent[]): boolean {
+  return events.some(
+    (event) => event.type === "cap_hit" && event.cap === "time",
+  );
 }
 
 // UNCERTAIN: omp://rpc.md does not pin the AgentMessage content shape. Accept a
@@ -182,6 +217,7 @@ interface PromptDataFields {
   fromSeq: number;
   toSeq: number;
   metrics: PromptMetrics;
+  spendUsd: number | null;
 }
 
 function promptData(
@@ -203,7 +239,43 @@ function promptData(
     durationMs: Date.now() - startedAt,
     malformedFrames: fields.metrics.malformedFrames,
     unusedAnswers: fields.metrics.unusedAnswers,
+    spendUsd: fields.spendUsd,
   };
+}
+
+async function recordSpendAndCap(
+  socket: string,
+  result: PromptResultFrame | null,
+): Promise<number | null> {
+  const statsResponse = await hostRequest(socket, {
+    op: "rpc",
+    command: { type: "get_session_stats" },
+    timeoutMs: 5000,
+  });
+  let spendUsd: number | null = null;
+  if (statsResponse.ok) {
+    const frame = asObject(statsResponse.data);
+    const statsData =
+      frame !== null && frame.success === true ? asObject(frame.data) : null;
+    if (
+      statsData !== null &&
+      typeof statsData.cost === "number" &&
+      Number.isFinite(statsData.cost)
+    ) {
+      spendUsd = statsData.cost;
+    }
+    await hostRequest(socket, {
+      op: "record",
+      event: { type: "spend", spendUsd },
+    });
+  }
+  if (isCostCap(result)) {
+    await hostRequest(socket, {
+      op: "record",
+      event: { type: "cap_hit", cap: "cost", spendUsd },
+    });
+  }
+  return spendUsd;
 }
 
 async function recordPromptCommand(
@@ -600,6 +672,7 @@ register({
           fromSeq: seq,
           toSeq,
           metrics,
+          spendUsd: null,
         });
         await recordPromptCommand(root, state, {
           promptId,
@@ -607,6 +680,10 @@ register({
           sessionSettled: false,
           exitCode: 1,
         });
+        if (hasTimeCapHit(events)) {
+          const maxTimeSec = state.omp?.caps?.maxTimeSec ?? DEFAULT_MAX_TIME_SEC;
+          throw timeCapError(maxTimeSec, data);
+        }
         const lastFrame = lastRpcFrameType(events);
         const exitCode = exit.code === null ? "null" : String(exit.code);
         const signal = exit.signal === null ? "" : ` (signal ${exit.signal})`;
@@ -635,6 +712,7 @@ register({
         settleState !== null && settleState.phase === "awaiting_settled"
           ? settleState.result
           : null;
+      const spendUsd = result === null ? null : await recordSpendAndCap(socket, result);
       const status = result === null ? null : result.status;
       const agentInvoked = result === null ? true : result.agentInvoked;
       const finalText =
@@ -650,6 +728,7 @@ register({
         fromSeq: commandSeq,
         toSeq,
         metrics,
+        spendUsd,
       });
       try {
         await hostRequest(socket, {
@@ -676,6 +755,15 @@ register({
       if (uiError !== null) {
         throw uiError;
       }
+      const eventsAfterAbort = readEvents(state.evidenceDir);
+      if (isCostCap(result)) {
+        const maxCostUsd = state.omp?.caps?.maxCostUsd ?? DEFAULT_MAX_COST_USD;
+        throw costCapError(maxCostUsd, data);
+      }
+      if (hasTimeCapHit(eventsAfterAbort)) {
+        const maxTimeSec = state.omp?.caps?.maxTimeSec ?? DEFAULT_MAX_TIME_SEC;
+        throw timeCapError(maxTimeSec, data);
+      }
       throw new VerifyError(
         "check_failed",
         `Timed out after ${timeoutSec}s waiting for ${waitedFor}`,
@@ -695,6 +783,7 @@ register({
     const result = settleState.result;
     const status = result === null ? null : result.status;
     const sessionSettled = true;
+    const spendUsd = await recordSpendAndCap(socket, result);
     const events = readEvents(state.evidenceDir);
     const toSeq =
       settledSeq ?? findResponseFrameSeq(events, commandSeq, promptId) ?? commandSeq;
@@ -712,6 +801,7 @@ register({
       fromSeq: commandSeq,
       toSeq,
       metrics,
+      spendUsd,
     });
     const succeeded =
       metrics.unanswered.length === 0 &&
@@ -726,6 +816,10 @@ register({
     const uiError = unansweredUiError(metrics, data);
     if (uiError !== null) {
       throw uiError;
+    }
+    if (isCostCap(result)) {
+      const maxCostUsd = state.omp?.caps?.maxCostUsd ?? DEFAULT_MAX_COST_USD;
+      throw costCapError(maxCostUsd, data);
     }
     if (result !== null && status !== "completed") {
       const detail = result.error?.message;
