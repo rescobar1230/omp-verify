@@ -1,0 +1,82 @@
+{
+  "version": "19.4.0",
+  "ready": {},
+  "responses": {
+    "negotiate_protocol": { "success": true, "data": { "protocolVersion": 2 } },
+    "set_subagent_subscription": { "success": true, "data": null },
+    "get_available_models": {
+      "success": true,
+      "data": {
+        "models": [
+          {
+            "provider": "anthropic",
+            "id": "claude-haiku-4-5",
+            "name": "Claude Haiku 4.5",
+            "reasoning": true
+          }
+        ]
+      }
+    },
+    "set_model": { "success": true, "data": {} },
+    "get_state": {
+      "success": true,
+      "data": {
+        "isSettled": true,
+        "isStreaming": false,
+        "hasPendingAsyncWork": false,
+        "model": { "provider": "anthropic", "id": "claude-haiku-4-5" },
+        "thinkingLevel": "high",
+        "sessionId": "sess-proof"
+      }
+    },
+    "prompt": { "success": true, "data": null }
+  },
+  "onPrompt": [
+    [
+      {
+        "frame": {
+          "type": "tool_execution_start",
+          "toolCallId": "call_read_skill_1",
+          "toolName": "read",
+          "args": { "path": "skill://hello-skill" }
+        }
+      },
+      {
+        "frame": {
+          "type": "tool_execution_end",
+          "toolCallId": "call_read_skill_1",
+          "toolName": "read",
+          "result": {
+            "content": [{ "type": "text", "text": "# hello-skill" }],
+            "details": {}
+          },
+          "isError": false
+        }
+      },
+      {
+        "frame": {
+          "type": "agent_end",
+          "isTerminal": true,
+          "messages": [
+            {
+              "role": "assistant",
+              "content": [{ "type": "text", "text": "done" }]
+            }
+          ]
+        }
+      },
+      {
+        "frame": {
+          "type": "prompt_result",
+          "id": "{{id}}",
+          "agentInvoked": true,
+          "status": "completed",
+          "sessionSettled": false
+        }
+      },
+      { "delayMs": 20 },
+      { "frame": { "type": "session_settled" } }
+    ]
+  ],
+  "onStdinClose": { "exitCode": 0 }
+}

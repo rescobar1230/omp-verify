@@ -183,13 +183,13 @@ export interface MapCheck {
   ok: boolean;
 }
 
-interface ScannedLine {
+export interface ScannedLine {
   text: string;
   line: number;
   inFence: boolean;
 }
 
-function scanLines(lines: string[]): ScannedLine[] {
+export function scanLines(lines: string[]): ScannedLine[] {
   const scanned: ScannedLine[] = [];
   let fence: { char: string; length: number } | null = null;
   for (let index = 0; index < lines.length; index += 1) {
