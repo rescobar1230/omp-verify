@@ -469,6 +469,39 @@ export function featureId(name: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+export function runCommandFor(files: RepoFiles, kind: SurfaceKind): RunCommand | null {
+  switch (kind) {
+    case "omp-extension":
+    case "omp-skill":
+      return { command: ["omp-verify", "omp", "launch"], source: "driver" };
+    case "node-cli": {
+      const pkg = readPackageJson(files);
+      const first = manifestBins(pkg?.data ?? {})[0];
+      if (first === undefined) {
+        return null;
+      }
+      const command = /\.(?:js|mjs|cjs)$/.test(first.path)
+        ? ["node", first.path]
+        : [first.path];
+      return { command, source: `package.json#bin.${first.name}` };
+    }
+    case "python-cli": {
+      const first = pyprojectScripts(files)[0];
+      if (first === undefined) {
+        return null;
+      }
+      const command = files.exists("uv.lock")
+        ? ["uv", "run", first.name]
+        : ["python", "-m", first.module];
+      return { command, source: `pyproject.toml#project.scripts.${first.name}` };
+    }
+    default: {
+      const exhaustive: never = kind;
+      throw new Error(`Unhandled surface kind: ${String(exhaustive)}`);
+    }
+  }
+}
+
 export function detectRepo(files: RepoFiles): Detection {
   const pkg = readPackageJson(files);
   const pkgData = pkg?.data ?? {};
@@ -499,41 +532,8 @@ export function detectRepo(files: RepoFiles): Detection {
   const surface = matches[0] ?? null;
   const others = matches.slice(1);
 
-  let run: RunCommand | null = null;
+  const run = surface !== null ? runCommandFor(files, surface.kind) : null;
   const candidates: FeatureCandidate[] = [];
-
-  if (surface !== null) {
-    switch (surface.kind) {
-      case "omp-extension":
-      case "omp-skill":
-        run = { command: ["omp-verify", "omp", "launch"], source: "driver" };
-        break;
-      case "node-cli": {
-        const first = bins[0];
-        if (first !== undefined) {
-          const command = /\.(?:js|mjs|cjs)$/.test(first.path)
-            ? ["node", first.path]
-            : [first.path];
-          run = { command, source: `package.json#bin.${first.name}` };
-        }
-        break;
-      }
-      case "python-cli": {
-        const first = scripts[0];
-        if (first !== undefined) {
-          const command = files.exists("uv.lock")
-            ? ["uv", "run", first.name]
-            : ["python", "-m", first.module];
-          run = { command, source: `pyproject.toml#project.scripts.${first.name}` };
-        }
-        break;
-      }
-      default: {
-        const exhaustive: never = surface.kind;
-        throw new Error(`Unhandled surface kind: ${String(exhaustive)}`);
-      }
-    }
-  }
 
   for (const match of matches) {
     switch (match.kind) {

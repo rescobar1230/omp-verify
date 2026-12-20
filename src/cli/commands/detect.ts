@@ -1,12 +1,12 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { gitRootFor } from "../../core/config.ts";
-import { detectRepo } from "../../core/detect.ts";
+import { detectRepo, type Detection, type SurfaceMatch } from "../../core/detect.ts";
 import { VerifyError } from "../../core/errors.ts";
 import { repoFiles } from "../../drivers/repo/repo-files.ts";
 import { register } from "../registry.ts";
 
-function resolveRepoRoot(repoArg: string | null, cwd: string): string {
+export function resolveRepoRoot(repoArg: string | null, cwd: string): string {
   if (repoArg !== null) {
     const root = resolve(cwd, repoArg);
     let stat;
@@ -39,6 +39,21 @@ function resolveRepoRoot(repoArg: string | null, cwd: string): string {
   return root;
 }
 
+export function requireSurface(repoRoot: string, detection: Detection): SurfaceMatch {
+  if (detection.surface === null) {
+    throw new VerifyError(
+      "precondition",
+      `No surface marker found in ${repoRoot}: checked omp-extension (package.json omp.extensions or pi.extensions), omp-skill (SKILL.md or package.json omp.skills or pi.skills), node-cli (package.json bin), python-cli (pyproject.toml [project.scripts])`,
+      "add a surface marker (package.json omp.extensions or pi.extensions, a SKILL.md, package.json bin, or pyproject.toml [project.scripts]), then run omp-verify detect",
+      {
+        harnesses: detection.harnesses,
+        featureCandidates: detection.featureCandidates,
+      },
+    );
+  }
+  return detection.surface;
+}
+
 register({
   path: ["detect"],
   summary: "Inspect a repo and report its surface, run command, harnesses and feature candidates.",
@@ -58,17 +73,7 @@ register({
     const repoArg = typeof args.options["--repo"] === "string" ? args.options["--repo"] : null;
     const repoRoot = resolveRepoRoot(repoArg, ctx.cwd);
     const detection = detectRepo(repoFiles(repoRoot));
-    if (detection.surface === null) {
-      throw new VerifyError(
-        "precondition",
-        `No surface marker found in ${repoRoot}: checked omp-extension (package.json omp.extensions or pi.extensions), omp-skill (SKILL.md or package.json omp.skills or pi.skills), node-cli (package.json bin), python-cli (pyproject.toml [project.scripts])`,
-        "add a surface marker (package.json omp.extensions or pi.extensions, a SKILL.md, package.json bin, or pyproject.toml [project.scripts]), then run omp-verify detect",
-        {
-          harnesses: detection.harnesses,
-          featureCandidates: detection.featureCandidates,
-        },
-      );
-    }
+    requireSurface(repoRoot, detection);
     return { repoRoot, ...detection };
   },
 });
