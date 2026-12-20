@@ -32,7 +32,7 @@ test("Story 15: omp-verify with no arguments and --help print the top-level help
       const subcommands = data.subcommands as Array<Record<string, unknown>>;
       assert.deepEqual(
         subcommands.map((s) => s.name),
-        ["omp", "cli", "doctor", "evidence", "cleanup", "version"],
+        ["omp", "cli", "doctor", "evidence", "cleanup", "detect", "init", "map", "proof", "version"],
       );
       for (const sub of subcommands) {
         assert.equal(typeof sub.summary, "string");
