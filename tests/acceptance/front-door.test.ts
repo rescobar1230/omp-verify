@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   baseEnv,
   BIN_PATH,
+  FAKE_OMP_BIN,
   makeTempGitRepo,
   parseJsonObject,
   spawnCli,
@@ -187,16 +188,21 @@ test("Story 14: error envelope command is the resolved command path, never raw a
       join(repo, "cfg.json"),
       JSON.stringify({ driver: { name: "omp-verify", version: "0.1.0" } }),
     );
-    const env = baseEnv(home);
+    const env = { ...baseEnv(home), OMP_VERIFY_OMP_BIN: FAKE_OMP_BIN };
 
     const group = await spawnCli(["--config", "cfg.json", "doctor"], {
       cwd: repo,
       env,
     });
-    assert.equal(group.code, 2, group.stdout + group.stderr);
+    assert.equal(group.code, 0, group.stdout + group.stderr);
     const groupBody = parseJsonObject(group.stdout);
-    assert.equal(groupBody.ok, false);
+    assert.equal(groupBody.ok, true);
     assert.equal(groupBody.command, "doctor");
+    const groupData = groupBody.data as Record<string, unknown>;
+    const groupChecks = groupData.checks as Array<Record<string, unknown>>;
+    assert.ok(
+      groupChecks.some((check) => check.name === "omp" && check.ok === true),
+    );
 
     const unknownOption = await spawnCli(["cli", "run", "--bogus"], {
       cwd: repo,

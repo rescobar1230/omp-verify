@@ -43,6 +43,12 @@ export interface RunState {
     profileName: string;
     socket: string | null;
     extensions: ExtensionStatus[];
+    model?: {
+      provider: string;
+      id: string;
+      thinkingLevel: string;
+      source: "option" | "config" | "default";
+    };
   };
   cleanedAt?: string;
 }

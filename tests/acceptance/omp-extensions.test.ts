@@ -255,6 +255,20 @@ test("Story 7: startup extension_error marks the matching extension loaded false
           ],
         },
         set_subagent_subscription: { success: true, data: null },
+        get_available_models: {
+          success: true,
+          data: {
+            models: [
+              {
+                provider: "anthropic",
+                id: "claude-haiku-4-5",
+                name: "Claude Haiku 4.5",
+                reasoning: true,
+              },
+            ],
+          },
+        },
+        set_model: { success: true, data: {} },
       },
       onStdinClose: { exitCode: 0 },
     },
