@@ -59,6 +59,80 @@ test("Story 1: summarizeOmpRun builds a passing omp summary from the event log",
   });
 });
 
+test("Story 3: summarizeOmpRun maps prompt command exitCode and timedOut", () => {
+  const events: OmpEvent[] = [
+    {
+      type: "command",
+      at: "2026-01-01T00:00:01.000Z",
+      seq: 1,
+      command: "prompt",
+      promptId: "p1",
+      status: "completed",
+      sessionSettled: true,
+      exitCode: 0,
+    },
+    {
+      type: "command",
+      at: "2026-01-01T00:00:02.000Z",
+      seq: 2,
+      command: "prompt",
+      promptId: "p2",
+      status: null,
+      sessionSettled: false,
+      exitCode: 1,
+    },
+    {
+      type: "prompt_timeout",
+      at: "2026-01-01T00:00:02.500Z",
+      seq: 3,
+      promptId: "p2",
+      waitedFor: "session_settled",
+    },
+    {
+      type: "command",
+      at: "2026-01-01T00:00:03.000Z",
+      seq: 4,
+      command: "prompt",
+      promptId: "p3",
+      status: "completed",
+      sessionSettled: true,
+    },
+    {
+      type: "command",
+      at: "2026-01-01T00:00:04.000Z",
+      seq: 5,
+      command: "prompt",
+      promptId: "p4",
+      status: null,
+      sessionSettled: true,
+    },
+    {
+      type: "command",
+      at: "2026-01-01T00:00:05.000Z",
+      seq: 6,
+      command: "prompt",
+      promptId: "p5",
+      status: "aborted",
+      sessionSettled: true,
+    },
+    {
+      type: "omp_exit",
+      at: "2026-01-01T00:00:09.000Z",
+      seq: 7,
+      code: 0,
+      signal: null,
+    },
+  ];
+  const summary = summarizeOmpRun(makeState(), events, "0.1.0");
+  assert.deepEqual(summary.commands, [
+    { command: "prompt", exitCode: 0, timedOut: false },
+    { command: "prompt", exitCode: 1, timedOut: true },
+    { command: "prompt", exitCode: 0, timedOut: false },
+    { command: "prompt", exitCode: 1, timedOut: false },
+    { command: "prompt", exitCode: 1, timedOut: false },
+  ]);
+});
+
 test("Story 1: summarizeOmpRun fails a nonzero exit, a failed assertion, or a missing exit", () => {
   const nonzero = summarizeOmpRun(
     makeState(),

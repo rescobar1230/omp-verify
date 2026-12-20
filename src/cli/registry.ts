@@ -13,6 +13,7 @@ export interface CommandSpec {
   summary: string;
   options: OptionSpec[];
   examples: string[];
+  acceptsPositionals?: boolean;
   run(args: ParsedArgs, ctx: CommandContext): Promise<unknown>;
 }
 

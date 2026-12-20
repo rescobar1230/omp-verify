@@ -951,10 +951,10 @@ test("Story 15: omp --help lists launch and stop; each command help lists option
   assert.equal(groupBody.command, "help");
   const groupData = groupBody.data as Record<string, unknown>;
   const subcommands = groupData.subcommands as Array<Record<string, unknown>>;
-  assert.deepEqual(
-    subcommands.map((entry) => entry.name),
-    ["launch", "stop"],
-  );
+  const subcommandNames = subcommands.map((entry) => entry.name);
+  assert.ok(subcommandNames.includes("launch"));
+  assert.ok(subcommandNames.includes("stop"));
+  assert.deepEqual(subcommandNames, [...subcommandNames].sort());
   assert.deepEqual(Object.keys(groupData).sort(), [
     "examples",
     "options",

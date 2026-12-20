@@ -1,0 +1,33 @@
+{
+  "version": "19.4.0",
+  "ready": {},
+  "responses": {
+    "negotiate_protocol": { "success": true, "data": { "protocolVersion": 2 } },
+    "set_subagent_subscription": { "success": true, "data": null },
+    "prompt": { "success": true, "data": null },
+    "abort": { "success": true, "data": null }
+  },
+  "onPrompt": [
+    [
+      {
+        "frame": {
+          "type": "agent_end",
+          "isTerminal": true,
+          "messages": [
+            { "role": "assistant", "content": [{ "type": "text", "text": "never settles" }] }
+          ]
+        }
+      },
+      {
+        "frame": {
+          "type": "prompt_result",
+          "id": "{{id}}",
+          "agentInvoked": true,
+          "status": "completed",
+          "sessionSettled": false
+        }
+      }
+    ]
+  ],
+  "onStdinClose": { "exitCode": 0 }
+}
