@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { VerifyError } from "../../core/errors.ts";
 
 const GIT_ERROR_FIX = "fix the git error above, then omp-verify maintain run";
+const GIT_OUTCOME_FIX = "fix the git error above, then omp-verify maintain outcome";
 const GIT_STATUS_ARGS = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
 const GIT_HEAD_ARGS = ["rev-parse", "--verify", "HEAD"];
 const GIT_INSIDE_ARGS = ["rev-parse", "--is-inside-work-tree"];
 const GIT_SYMBOLIC_REF_ARGS = ["symbolic-ref", "--quiet", "HEAD"];
+const GIT_UNTRACKED_ARGS = ["ls-files", "--others", "--exclude-standard", "-z"];
 
 export function gitAvailable(): boolean {
   const result = spawnSync("git", ["--version"], { encoding: "utf8" });
@@ -18,6 +20,7 @@ function gitFailure(
   args: string[],
   repoRoot: string,
   result: SpawnSyncReturns<string>,
+  fix = GIT_ERROR_FIX,
 ): VerifyError {
   const command = `git ${args.join(" ")}`;
   let detail: string;
@@ -30,7 +33,7 @@ function gitFailure(
   return new VerifyError(
     "precondition",
     `${command} failed in ${repoRoot} (${detail})`,
-    GIT_ERROR_FIX,
+    fix,
   );
 }
 
@@ -74,6 +77,41 @@ export function gitHead(repoRoot: string): string | null {
     return null;
   }
   throw gitFailure(GIT_HEAD_ARGS, repoRoot, result);
+}
+
+export function gitChangedSince(
+  repoRoot: string,
+  base: string,
+  excludePrefix: string,
+): string[] {
+  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
+  const diffArgs = ["diff", "--name-only", "-z", "--no-renames", base];
+  const diff = spawnSync("git", diffArgs, {
+    cwd: repoRoot,
+    encoding: "utf8",
+    env,
+  });
+  if (diff.error !== undefined || diff.status !== 0) {
+    throw gitFailure(diffArgs, repoRoot, diff, GIT_OUTCOME_FIX);
+  }
+  const untracked = spawnSync("git", GIT_UNTRACKED_ARGS, {
+    cwd: repoRoot,
+    encoding: "utf8",
+    env,
+  });
+  if (untracked.error !== undefined || untracked.status !== 0) {
+    throw gitFailure(GIT_UNTRACKED_ARGS, repoRoot, untracked, GIT_OUTCOME_FIX);
+  }
+  const changed = new Set<string>();
+  for (const output of [diff.stdout, untracked.stdout]) {
+    for (const token of output.split("\0")) {
+      if (token.length === 0 || token.startsWith(excludePrefix)) {
+        continue;
+      }
+      changed.add(token);
+    }
+  }
+  return [...changed].sort();
 }
 
 export function gitDirtyPaths(repoRoot: string): string[] {
