@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -137,10 +138,7 @@ const NODE_HARNESS_PACKAGE = [
   "",
 ].join("\n");
 
-export function makeFixtureRepo(kind: FixtureKind, dir: string): string {
-  mkdirSync(dir, { recursive: true });
-  mkdirSync(join(dir, ".git"), { recursive: true });
-
+function writeFixtureFiles(kind: FixtureKind, dir: string): void {
   switch (kind) {
     case "omp-extension":
       write(dir, "package.json", OMP_EXTENSION_PACKAGE);
@@ -188,5 +186,41 @@ export function makeFixtureRepo(kind: FixtureKind, dir: string): string {
       throw new Error(`Unknown fixture kind: ${String(exhaustive)}`);
     }
   }
+}
+
+export function makeFixtureRepo(kind: FixtureKind, dir: string): string {
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(dir, ".git"), { recursive: true });
+  writeFixtureFiles(kind, dir);
+  return dir;
+}
+
+export function makeGitFixtureRepo(kind: FixtureKind, dir: string): string {
+  mkdirSync(dir, { recursive: true });
+  writeFixtureFiles(kind, dir);
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+  const run = (args: string[]): void => {
+    const result = spawnSync(
+      "git",
+      [
+        "-c",
+        "user.name=omp-verify-test",
+        "-c",
+        "user.email=omp-verify-test@example.invalid",
+        ...args,
+      ],
+      { cwd: dir, env, encoding: "utf8" },
+    );
+    if (result.status !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
+    }
+  };
+  run(["-c", "init.defaultBranch=main", "init", "-q"]);
+  run(["add", "-A"]);
+  run(["commit", "-q", "-m", "initial fixture"]);
   return dir;
 }
