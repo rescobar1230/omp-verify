@@ -185,7 +185,7 @@ test("Story 20: maintain outcome returns clean and pr null for an unchanged pass
   assert.deepEqual(snapshotTree(fixture.repo), beforeTree);
 });
 
-test("Story 21: maintain outcome reads git facts before taking the report lock", async () => {
+test("D114: maintain outcome reads git facts before taking the report lock", async () => {
   const testEnv = ompEnv();
   const fixture = await outcomeFixture(testEnv);
   const drive = driveFor(fixture, testEnv, "shout");

@@ -1254,7 +1254,7 @@ test("Story 19: maintain run kills a hanging phase at --step-timeout, then clean
   assert.deepEqual(snapshotTree(repo), beforeTree);
 });
 
-test("Story 22: a failed doctor phase records each failed check's detail and fix in the drive record", async (t) => {
+test("Rule: a failed doctor phase records each failed check's detail and fix in the drive record", async (t) => {
   const testEnv = ompEnv();
   t.after(() => killRecorded(testEnv.home));
   const { repo } = await initFixture("omp-skill", testEnv, "skillrepo");
