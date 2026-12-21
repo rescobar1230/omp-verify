@@ -279,6 +279,7 @@ interface ReportShape {
     ok: boolean;
     failedPhase: string | null;
     failedStep: { n: number; action: string; command: string[]; error: string } | null;
+    failedCommand: { argv: string[]; error: string } | null;
     doctor: Array<{
       at: string;
       when: string;
@@ -1251,6 +1252,137 @@ test("Story 19: maintain run kills a hanging phase at --step-timeout, then clean
   assertRunsCleaned(testEnv.home);
   assert.equal(readRuns(testEnv.home).length, 3);
   assert.deepEqual(snapshotTree(repo), beforeTree);
+});
+
+test("Story 22: a failed doctor phase records each failed check's detail and fix in the drive record", async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const { repo } = await initFixture("omp-skill", testEnv, "skillrepo");
+  commitSkill(repo);
+  const baseScenario = JSON.parse(
+    readFileSync(join(SCENARIOS_DIR, "proof-skill-read.json"), "utf8"),
+  ) as Record<string, unknown>;
+  const baseResponses = baseScenario.responses as Record<string, unknown>;
+  const fake = fakeEnv(testEnv, {
+    ...baseScenario,
+    responses: {
+      ...baseResponses,
+      get_available_commands: { success: true, data: { commands: [] } },
+    },
+  });
+
+  const result = await spawnCli(["maintain", "run", "--omp-bin", FAKE_OMP_BIN], {
+    cwd: repo,
+    env: fake.env,
+  });
+
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  const error = (parseJsonObject(result.stdout).error ?? {}) as Record<string, unknown>;
+  assert.equal(error.code, "check_failed");
+  assert.equal(error.message, "Doctor failed for hello-skill");
+  const context = error.context as Record<string, unknown>;
+  const report = readReport(
+    join(testEnv.home, "maintain", context.passId as string, "report.json"),
+  );
+  const drive = report.drives[0];
+  assert.equal(drive?.failedPhase, "doctor");
+  const detail = drive?.doctor[0]?.detail ?? "";
+  assert.ok(detail.includes("hello-skill"), detail);
+  assert.ok(detail.includes("SKILL.md frontmatter"), detail);
+  assert.equal(drive?.failedCommand?.error, detail);
+  assertRunsCleaned(testEnv.home);
+});
+
+test("Story 22: an evidence-miss failure records the missing item, and the unreachable mark copies it", async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const { repo, featuresDir } = await initFixture("node-cli", testEnv, "missrepo");
+  writeFileSync(
+    join(repo, "wipe.js"),
+    [
+      'const fs = require("node:fs");',
+      'const path = require("node:path");',
+      `const runsDir = path.join(${JSON.stringify(testEnv.home)}, "runs");`,
+      "for (const name of fs.readdirSync(runsDir)) {",
+      "  const summary = path.join(runsDir, name, 'evidence', 'summary.json');",
+      "  if (fs.existsSync(summary)) {",
+      "    fs.rmSync(summary);",
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  const lines = [
+    "# x",
+    "",
+    "Summary line",
+    "",
+    "## Sub-features",
+    "",
+    "- x",
+    "",
+    "## How to get to it (user POV)",
+    "",
+    "Run x.",
+    "",
+    "## Driving it with omp-verify",
+    "",
+    "- Preconditions:",
+    "  - none",
+    "- Step 1: Run x help",
+    "  - Command: `omp-verify cli run --expect-exit 0 -- node <repo>/bin/x.js --help`",
+    "  - Result: exit 0",
+    "- Step 2: Wipe earlier summaries",
+    "  - Command: `omp-verify cli run -- node <repo>/wipe.js`",
+    "  - Result: exit 0",
+    "",
+    "## Gotchas",
+    "",
+    "- Requires wipe.js to run.",
+    "",
+  ];
+  writeFileSync(join(featuresDir, "x.md"), lines.join("\n"));
+  commitSkill(repo);
+
+  const run = await spawnCli(["maintain", "run"], { cwd: repo, env: testEnv.env });
+
+  assert.equal(run.code, 1, run.stdout + run.stderr);
+  const error = (parseJsonObject(run.stdout).error ?? {}) as Record<string, unknown>;
+  assert.equal(error.code, "check_failed");
+  assert.equal(error.message, "Maintain run failed for features: x");
+  const context = error.context as Record<string, unknown>;
+  const passId = context.passId as string;
+  const drive = readReport(
+    join(testEnv.home, "maintain", passId, "report.json"),
+  ).drives[0];
+  assert.equal(drive?.failedPhase, "evidence");
+  const failureText = drive?.failedCommand?.error ?? "";
+  assert.ok(failureText.includes("missing summary.json"), failureText);
+  assert.notEqual(failureText, "phase exited with code 0");
+
+  const marked = await spawnCli(
+    [
+      "maintain",
+      "mark",
+      "--pass",
+      passId,
+      "--feature",
+      "x",
+      "--unreachable",
+      "--prerequisite",
+      "wipe.js",
+    ],
+    { cwd: repo, env: testEnv.env },
+  );
+  assert.equal(marked.code, 0, marked.stdout + marked.stderr);
+  const mark = (parseJsonObject(marked.stdout).data as Record<string, unknown>)
+    .mark as Record<string, unknown>;
+  assert.equal(mark.kind, "unreachable");
+  const route = mark.route as Record<string, unknown>;
+  assert.equal(route.phase, "evidence");
+  assert.equal(route.error, failureText);
+  assert.ok(String(route.error).includes("missing summary.json"));
+  assertRunsCleaned(testEnv.home);
 });
 
 test("Story 14: maintain run rejects a non-positive --step-timeout", async (t) => {

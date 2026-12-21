@@ -300,7 +300,7 @@ export async function driveFeature(input: {
       if (result.ok) {
         const misses = evidenceMisses(result.envelope, runId, input.env);
         if (misses.length > 0) {
-          results[index] = { ...result, ok: false };
+          results[index] = { ...result, ok: false, failureDetail: misses.join("; ") };
           labels[index] = `${labels[index] ?? template.label}: ${misses.join("; ")}`;
         }
       } else {

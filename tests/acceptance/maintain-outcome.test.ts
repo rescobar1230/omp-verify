@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -182,6 +183,45 @@ test("Story 20: maintain outcome returns clean and pr null for an unchanged pass
   assert.deepEqual(stored.outcome.reasons, []);
   assert.equal(existsSync(join(testEnv.home, "runs")), false);
   assert.deepEqual(snapshotTree(fixture.repo), beforeTree);
+});
+
+test("Story 21: maintain outcome reads git facts before taking the report lock", async () => {
+  const testEnv = ompEnv();
+  const fixture = await outcomeFixture(testEnv);
+  const drive = driveFor(fixture, testEnv, "shout");
+  writeFixtureReport(testEnv.env, reportFor(fixture, { drives: [drive] }));
+  const whichGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" });
+  assert.equal(whichGit.status, 0, whichGit.stderr);
+  const realGit = whichGit.stdout.trim();
+  const binDir = join(dirname(testEnv.home), "fake-bin");
+  mkdirSync(binDir, { recursive: true });
+  const markerPath = join(binDir, "lock-during-git");
+  const lockPath = join(testEnv.home, "maintain", PASS_ID, "report.json.lock");
+  const wrapperPath = join(binDir, "git");
+  writeFileSync(
+    wrapperPath,
+    [
+      "#!/bin/sh",
+      `if [ -e ${JSON.stringify(lockPath)} ]; then`,
+      `  echo "$*" >> ${JSON.stringify(markerPath)}`,
+      "fi",
+      `exec ${JSON.stringify(realGit)} "$@"`,
+      "",
+    ].join("\n"),
+  );
+  chmodSync(wrapperPath, 0o755);
+
+  const result = await spawnCli(["maintain", "outcome", "--pass", PASS_ID], {
+    cwd: fixture.repo,
+    env: { ...testEnv.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+  });
+
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(
+    existsSync(markerPath),
+    false,
+    existsSync(markerPath) ? readFileSync(markerPath, "utf8") : "",
+  );
 });
 
 test("Story 20: maintain outcome returns changed with a PR body naming the file, drift note, proving run, and verified-unreachable feature", async () => {
