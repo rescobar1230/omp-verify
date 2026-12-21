@@ -1,6 +1,9 @@
+export const ISOLATION_OVERLAY = "skills:\n  enableAgentsUser: false\n  enablePiUser: false\n";
+
 export interface IsolationInput {
   runId: string;
   scratchDir: string;
+  overlayPath: string;
   extensions: string[];
   maxCostUsd: number;
   maxTimeSec: number;
@@ -23,6 +26,10 @@ export function ompArgs(input: IsolationInput): string[] {
     profileName(input.runId),
     "--no-extensions",
     ...input.extensions.flatMap((extension) => ["-e", extension]),
+    "--no-rules",
+    "--no-context-files",
+    "--config",
+    input.overlayPath,
     "--cwd",
     input.scratchDir,
     "--max-cost",

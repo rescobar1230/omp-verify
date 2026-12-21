@@ -98,7 +98,7 @@ function promptIdsPresent(events: OmpEvent[]): string[] {
 register({
   path: ["omp", "tools"],
   summary:
-    "List the tool calls a driven omp made from the evidence log: toolCallId, name, input, result, isError, startedAt, endedAt, seq, promptId, subagentId, complete. Expectation assertion names: tools: called <name>, tools: called <name> with <json>, tools: no error.",
+    'List the tool calls a driven omp made from the evidence log: toolCallId, name, input, result, isError, startedAt, endedAt, seq, promptId, subagentId, complete, via. via is "bash" when the call was a bash tool-command dispatch, absent otherwise. Expectation assertion names: tools: called <name>, tools: called <name> with <json>, tools: no error.',
   options: [
     {
       name: "--run",
