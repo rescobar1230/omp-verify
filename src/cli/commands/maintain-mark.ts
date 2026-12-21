@@ -208,6 +208,11 @@ register({
       );
     }
 
+    const { currentFeatures, configSha256 } = collectCurrentMap(
+      configPath,
+      mapDir,
+      readMapFiles(mapDir),
+    );
     let mark: Mark | null = null;
     updateReport(ctx.env, passOption, (current) => {
       if (resolve(current.repoRoot) !== resolve(repoRoot)) {
@@ -217,11 +222,6 @@ register({
           "omp-verify maintain run",
         );
       }
-      const { currentFeatures, configSha256 } = collectCurrentMap(
-        configPath,
-        mapDir,
-        readMapFiles(mapDir),
-      );
       const feature = currentFeatures.find((entry) => entry.id === featureId);
       if (feature === undefined) {
         const ids = currentFeatures.map((entry) => entry.id);

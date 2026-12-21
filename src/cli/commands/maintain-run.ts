@@ -17,6 +17,7 @@ import {
   type MaintainReport,
 } from "../../core/maintain.ts";
 import {
+  asRecord,
   driveFeature,
   errorMessageFromEnvelope,
   orderedFeatureFiles,
@@ -45,7 +46,42 @@ function doctorFailureGate(passId: string, doctorFailures: number): VerifyError 
   );
 }
 
+function failedDoctorChecks(envelope: unknown): string[] {
+  const record = asRecord(envelope);
+  const error = record === null ? null : asRecord(record.error);
+  const context = error === null ? null : asRecord(error.context);
+  const checks = context === null ? null : context.checks;
+  if (!Array.isArray(checks)) {
+    return [];
+  }
+  const parts: string[] = [];
+  for (const entry of checks) {
+    const check = asRecord(entry);
+    if (check === null || check.ok !== false || check.required !== true) {
+      continue;
+    }
+    const name =
+      typeof check.name === "string" && check.name.length > 0 ? check.name : "check";
+    const detail =
+      typeof check.detail === "string" && check.detail.length > 0 ? check.detail : null;
+    const fix = typeof check.fix === "string" && check.fix.length > 0 ? check.fix : null;
+    let part = detail === null ? name : `${name}: ${detail}`;
+    if (fix !== null) {
+      part = `${part} (fix: ${fix})`;
+    }
+    parts.push(part);
+  }
+  return parts;
+}
+
 function resultError(result: FeatureDriveResult["results"][number]): string {
+  if (typeof result.failureDetail === "string" && result.failureDetail.length > 0) {
+    return result.failureDetail;
+  }
+  const failedChecks = failedDoctorChecks(result.envelope);
+  if (failedChecks.length > 0) {
+    return failedChecks.join("; ");
+  }
   const message = errorMessageFromEnvelope(result.envelope);
   if (message !== null) {
     return message;

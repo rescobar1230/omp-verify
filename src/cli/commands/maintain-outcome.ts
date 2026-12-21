@@ -15,7 +15,6 @@ import {
   readReport,
   skillFileHashes,
   updateReport,
-  type CurrentMaintainFeature,
 } from "../../drivers/repo/maintain-store.ts";
 import { defaultMapDir, readMapFiles } from "../../drivers/repo/map-files.ts";
 import { register } from "../registry.ts";
@@ -85,11 +84,26 @@ register({
         `install git or put it on PATH, then omp-verify maintain outcome --pass ${passOption}`,
       );
     }
-    const box: {
-      decision: OutcomeDecision | null;
-      currentFeatures: CurrentMaintainFeature[];
-      productChanges: string[];
-    } = { decision: null, currentFeatures: [], productChanges: [] };
+    let productChanges: string[];
+    try {
+      productChanges = gitChangedSince(repoRoot, report.base.head, ".omp/skills/verify/");
+    } catch (error) {
+      if (error instanceof VerifyError) {
+        throw new VerifyError(
+          error.code,
+          error.message,
+          `fix the git error above, then omp-verify maintain outcome --pass ${passOption}`,
+        );
+      }
+      throw error;
+    }
+    const { currentFeatures, configSha256, mapCheckOk } = collectCurrentMap(
+      configPath,
+      mapDir,
+      readMapFiles(mapDir),
+    );
+    const skillFiles = skillFileHashes(repoRoot);
+    const box: { decision: OutcomeDecision | null } = { decision: null };
     const updated = updateReport(ctx.env, passOption, (current) => {
       if (resolve(current.repoRoot) !== resolve(repoRoot)) {
         throw new VerifyError(
@@ -98,29 +112,6 @@ register({
           "omp-verify maintain run",
         );
       }
-      let productChanges: string[];
-      try {
-        productChanges = gitChangedSince(
-          repoRoot,
-          current.base.head,
-          ".omp/skills/verify/",
-        );
-      } catch (error) {
-        if (error instanceof VerifyError) {
-          throw new VerifyError(
-            error.code,
-            error.message,
-            `fix the git error above, then omp-verify maintain outcome --pass ${passOption}`,
-          );
-        }
-        throw error;
-      }
-      const { currentFeatures, configSha256, mapCheckOk } = collectCurrentMap(
-        configPath,
-        mapDir,
-        readMapFiles(mapDir),
-      );
-      const skillFiles = skillFileHashes(repoRoot);
       const decision = decideOutcome({
         report: current,
         currentFeatures,
@@ -130,8 +121,6 @@ register({
         mapCheckOk,
       });
       box.decision = decision;
-      box.currentFeatures = currentFeatures;
-      box.productChanges = productChanges;
       return {
         ...current,
         outcome: {
@@ -149,8 +138,6 @@ register({
         "omp-verify maintain run",
       );
     }
-    const currentFeatures = box.currentFeatures;
-    const productChanges = box.productChanges;
     const features = currentFeatures.map((feature) => {
       const latest = latestDrive(updated, feature.id);
       const marks = currentMarks(updated, feature.id);
