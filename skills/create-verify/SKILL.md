@@ -107,7 +107,7 @@ omp-verify evidence --run <proven.runId>
 
 Observable result: `data.cleaned` is `true`, and `data.files` holds `events.jsonl` and `summary.json`. Read `.omp/skills/verify/config.json` and confirm `proven` is non-null. If either check fails, return to step 7.
 
-9. Hand over. List the files written under `.omp/skills/verify/`, the proven feature, the evidence directory, and every feature not yet proven live. Point the owner to the maintain mode, `maintain-verify` (Slice 4), for the rest.
+9. Hand over. List the files written under `.omp/skills/verify/`, the proven feature, the evidence directory, and every feature not yet proven live. Point the owner to the maintain mode, `maintain-verify`, for the rest.
 
 ```sh
 git status --short .omp/skills/verify
