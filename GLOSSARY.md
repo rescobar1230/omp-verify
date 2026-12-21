@@ -11,3 +11,9 @@
 - **Verify skill**: A repo's `.omp/skills/verify/`: config, SKILL.md, feature map.
 - **Proof**: One `proof run` end to end; its success sets `proven`.
 - **Draft**: A verify skill whose config has `proven: null`.
+- **Maintain pass**: One `maintain run` pass id and its report: every feature driven live, then one outcome.
+- **Maintain report**: The pass's JSON record under `$OMP_VERIFY_HOME/maintain/<pass-id>/`.
+- **Map drift**: The map no longer matches the product; fixed in the map and re-driven.
+- **Regression**: The product no longer does what the map says; reported, the map is not edited.
+- **Verified-unreachable**: A feature not reachable here, marked only with the missing prerequisite and the attempted route.
+- **Outcome**: `clean`, `changed` or `blocked`; exactly one per pass.
