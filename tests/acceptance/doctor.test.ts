@@ -52,6 +52,34 @@ function liveScenario(sessionFile = "session.jsonl"): Record<string, unknown> {
   };
 }
 
+function writeDoctorSkill(
+  dir: string,
+  body = "---\nname: greet\ndescription: Greet\n---\n\n# Greet\n",
+): string {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "SKILL.md"), body);
+  return dir;
+}
+
+function skillScenario(
+  commands: unknown[] | null,
+  response: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const scenario = liveScenario();
+  const responses = scenario.responses as Record<string, unknown>;
+  return {
+    ...scenario,
+    responses: {
+      ...responses,
+      get_available_commands: {
+        success: true,
+        data: commands === null ? {} : { commands },
+        ...response,
+      },
+    },
+  };
+}
+
 test("Story 15: doctor --help lists --run and --omp-bin", async () => {
   const testEnv = ompEnv();
   const cwd = join(dirname(testEnv.home), "caller");
@@ -69,6 +97,11 @@ test("Story 15: doctor --help lists --run and --omp-bin", async () => {
   assert.ok(names.includes("--run"), `missing --run in ${JSON.stringify(names)}`);
   assert.ok(names.includes("--omp-bin"), `missing --omp-bin in ${JSON.stringify(names)}`);
   assert.deepEqual(data.subcommands, []);
+  const summary = data.summary as string;
+  assert.ok(
+    summary.includes("{provider, id, thinkingLevel}"),
+    `doctor --help summary must name model fields: ${summary}`,
+  );
   const examples = data.examples as string[];
   assert.ok(examples.length >= 1);
   assert.ok(examples.every((example) => example.startsWith("omp-verify doctor")));
@@ -460,4 +493,276 @@ test("Story 2: doctor --run fails when the profile dir mismatches or sessionFile
     assert.equal(check.ok, false);
     assert.equal(check.required, true);
   }
+});
+
+test("Story 2: doctor --run sends get_available_commands and reports each skill discovered with a passing skills check", async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const cwd = join(dirname(testEnv.home), "caller");
+  const skillDir = writeDoctorSkill(join(cwd, "skills", "greet"));
+  const launch = await launchFake({
+    cwd,
+    env: testEnv.env,
+    args: ["--skill", "skills/greet"],
+    scenario: skillScenario([{ name: "skill:greet", source: "skill" }]),
+  });
+  assert.equal(launch.result.code, 0, launch.result.stdout + launch.result.stderr);
+  const launchData = launch.body.data as Record<string, unknown>;
+  const runId = launchData.runId as string;
+  const runDir = launchData.runDir as string;
+  const profileDir = launchData.profile as string;
+  const eventsPath = join(runDir, "evidence", "events.jsonl");
+  const eventsBefore = readEvents(eventsPath);
+
+  const result = await spawnCli(["doctor", "--run", runId], {
+    cwd: profileDir,
+    env: testEnv.env,
+  });
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  const body = parseJsonObject(result.stdout);
+  assert.equal(body.ok, true);
+  const data = body.data as Record<string, unknown>;
+  const copiedTo = join(
+    launchData.scratchDir as string,
+    ".omp",
+    "skills",
+    "greet",
+  );
+  assert.deepEqual(data.skills, [
+    {
+      name: "greet",
+      path: realpathSync(skillDir),
+      copiedTo,
+      discovered: true,
+    },
+  ]);
+  const checks = data.checks as Array<Record<string, unknown>>;
+  const skillsCheck = checks.find((entry) => entry.name === "skills");
+  assert.ok(skillsCheck, `missing skills check in ${JSON.stringify(checks)}`);
+  assert.equal(skillsCheck.ok, true);
+  assert.equal(skillsCheck.required, true);
+  const eventsAfter = readEvents(eventsPath);
+  const added = eventsAfter.slice(eventsBefore.length);
+  const rpcInTypes = added
+    .filter((event) => event.type === "rpc_in")
+    .map((event) => (event.command as Record<string, unknown>).type);
+  assert.deepEqual(rpcInTypes, ["get_state", "get_available_commands"]);
+});
+
+test("Story 2: doctor --run fails the skills check naming an undiscovered skill, its copiedTo and the fix", async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const cwd = join(dirname(testEnv.home), "caller");
+  const skillDir = writeDoctorSkill(join(cwd, "skills", "greet"));
+  const launch = await launchFake({
+    cwd,
+    env: testEnv.env,
+    args: ["--skill", "skills/greet"],
+    scenario: skillScenario([{ name: "skill:other", source: "skill" }]),
+  });
+  assert.equal(launch.result.code, 0, launch.result.stdout + launch.result.stderr);
+  const launchData = launch.body.data as Record<string, unknown>;
+  const runId = launchData.runId as string;
+  const profileDir = launchData.profile as string;
+  const copiedTo = join(
+    launchData.scratchDir as string,
+    ".omp",
+    "skills",
+    "greet",
+  );
+  const skillPath = realpathSync(skillDir);
+
+  const result = await spawnCli(["doctor", "--run", runId], {
+    cwd: profileDir,
+    env: testEnv.env,
+  });
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  const body = parseJsonObject(result.stdout);
+  assert.equal(body.ok, false);
+  assert.equal(body.command, "doctor");
+  const error = body.error as Record<string, unknown>;
+  assert.equal(error.code, "check_failed");
+  const data = error.context as Record<string, unknown>;
+  assert.deepEqual(data.skills, [
+    { name: "greet", path: skillPath, copiedTo, discovered: false },
+  ]);
+  const checks = data.checks as Array<Record<string, unknown>>;
+  const skillsCheck = checks.find((entry) => entry.name === "skills");
+  assert.ok(skillsCheck, `missing skills check in ${JSON.stringify(checks)}`);
+  assert.equal(skillsCheck.ok, false);
+  assert.equal(skillsCheck.required, true);
+  const detail = skillsCheck.detail as string;
+  assert.ok(detail.includes("greet"), detail);
+  assert.ok(detail.includes(copiedTo), detail);
+  const fix = `check the SKILL.md frontmatter name and description of ${skillPath}, then omp-verify omp stop --run ${runId} and omp-verify omp launch`;
+  assert.equal(skillsCheck.fix, fix);
+  assert.equal(error.fix, fix);
+});
+
+test("Story 2: doctor --run reports discovered null when get_available_commands fails or has no commands array", async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const cwd = join(dirname(testEnv.home), "caller");
+  const skillDir = writeDoctorSkill(join(cwd, "skills", "greet"));
+  const variants: Record<string, unknown>[] = [
+    skillScenario(null),
+    {
+      ...liveScenario(),
+      responses: {
+        ...(liveScenario().responses as Record<string, unknown>),
+        get_available_commands: { success: false, error: "boom" },
+      },
+    },
+  ];
+  for (const scenario of variants) {
+    const launch = await launchFake({
+      cwd,
+      env: testEnv.env,
+      args: ["--skill", "skills/greet"],
+      scenario,
+    });
+    assert.equal(launch.result.code, 0, launch.result.stdout + launch.result.stderr);
+    const launchData = launch.body.data as Record<string, unknown>;
+    const runId = launchData.runId as string;
+    const copiedTo = join(
+      launchData.scratchDir as string,
+      ".omp",
+      "skills",
+      "greet",
+    );
+    const result = await spawnCli(["doctor", "--run", runId], {
+      cwd: launchData.profile as string,
+      env: testEnv.env,
+    });
+    assert.equal(result.code, 1, result.stdout + result.stderr);
+    const body = parseJsonObject(result.stdout);
+    assert.equal(body.ok, false);
+    const error = body.error as Record<string, unknown>;
+    assert.equal(error.code, "check_failed");
+    const data = error.context as Record<string, unknown>;
+    assert.deepEqual(data.skills, [
+      {
+        name: "greet",
+        path: realpathSync(skillDir),
+        copiedTo,
+        discovered: null,
+      },
+    ]);
+    const checks = data.checks as Array<Record<string, unknown>>;
+    const skillsCheck = checks.find((entry) => entry.name === "skills");
+    assert.ok(skillsCheck, `missing skills check in ${JSON.stringify(checks)}`);
+    assert.equal(skillsCheck.ok, false);
+    assert.equal(skillsCheck.required, true);
+    const detail = skillsCheck.detail as string;
+    assert.ok(detail.includes("greet"), detail);
+    assert.ok(detail.includes(copiedTo), detail);
+  }
+});
+
+test("Story 2: doctor --run reports discovered null for skills when the host is not alive", async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const cwd = join(dirname(testEnv.home), "caller");
+  const skillDir = writeDoctorSkill(join(cwd, "skills", "greet"));
+  const launch = await launchFake({
+    cwd,
+    env: testEnv.env,
+    args: ["--skill", "skills/greet"],
+    scenario: skillScenario([{ name: "skill:greet", source: "skill" }]),
+  });
+  assert.equal(launch.result.code, 0, launch.result.stdout + launch.result.stderr);
+  const launchData = launch.body.data as Record<string, unknown>;
+  const runId = launchData.runId as string;
+  const copiedTo = join(
+    launchData.scratchDir as string,
+    ".omp",
+    "skills",
+    "greet",
+  );
+  const stop = await spawnCli(["omp", "stop", "--run", runId], {
+    cwd,
+    env: testEnv.env,
+  });
+  assert.equal(stop.code, 0, stop.stdout + stop.stderr);
+
+  const result = await spawnCli(["doctor", "--run", runId], {
+    cwd: launchData.profile as string,
+    env: testEnv.env,
+  });
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  const body = parseJsonObject(result.stdout);
+  assert.equal(body.ok, false);
+  const error = body.error as Record<string, unknown>;
+  assert.equal(error.code, "check_failed");
+  const data = error.context as Record<string, unknown>;
+  assert.deepEqual(data.skills, [
+    {
+      name: "greet",
+      path: realpathSync(skillDir),
+      copiedTo,
+      discovered: null,
+    },
+  ]);
+  const checks = data.checks as Array<Record<string, unknown>>;
+  const skillsCheck = checks.find((entry) => entry.name === "skills");
+  assert.ok(skillsCheck, `missing skills check in ${JSON.stringify(checks)}`);
+  assert.equal(skillsCheck.ok, false);
+  assert.equal(skillsCheck.required, true);
+  const detail = skillsCheck.detail as string;
+  assert.ok(detail.includes("greet"), detail);
+  assert.ok(detail.includes(copiedTo), detail);
+});
+
+test("Story 2: doctor --run times out get_available_commands after 10 s and reports discovered null", async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const cwd = join(dirname(testEnv.home), "caller");
+  const skillDir = writeDoctorSkill(join(cwd, "skills", "greet"));
+  const launch = await launchFake({
+    cwd,
+    env: testEnv.env,
+    args: ["--skill", "skills/greet"],
+    scenario: skillScenario([{ name: "skill:greet", source: "skill" }], {
+      delayMs: 30000,
+    }),
+  });
+  assert.equal(launch.result.code, 0, launch.result.stdout + launch.result.stderr);
+  const launchData = launch.body.data as Record<string, unknown>;
+  const runId = launchData.runId as string;
+  const skillPath = realpathSync(skillDir);
+  const copiedTo = join(
+    launchData.scratchDir as string,
+    ".omp",
+    "skills",
+    "greet",
+  );
+
+  const result = await spawnCli(["doctor", "--run", runId], {
+    cwd: launchData.profile as string,
+    env: testEnv.env,
+  });
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  const body = parseJsonObject(result.stdout);
+  assert.equal(body.ok, false);
+  const error = body.error as Record<string, unknown>;
+  assert.equal(error.code, "check_failed");
+  const data = error.context as Record<string, unknown>;
+  assert.deepEqual(data.skills, [
+    {
+      name: "greet",
+      path: skillPath,
+      copiedTo,
+      discovered: null,
+    },
+  ]);
+  const checks = data.checks as Array<Record<string, unknown>>;
+  const skillsCheck = checks.find((entry) => entry.name === "skills");
+  assert.ok(skillsCheck, `missing skills check in ${JSON.stringify(checks)}`);
+  assert.equal(skillsCheck.ok, false);
+  assert.equal(skillsCheck.required, true);
+  assert.equal(skillsCheck.detail, "get_available_commands timed out");
+  assert.equal(
+    skillsCheck.fix,
+    `check the SKILL.md frontmatter name and description of ${skillPath}, then omp-verify omp stop --run ${runId} and omp-verify omp launch`,
+  );
 });

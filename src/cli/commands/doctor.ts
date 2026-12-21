@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { VerifyError } from "../../core/errors.ts";
 import { runRoot, type RunState } from "../../core/run-store.ts";
-import { hostChecks, runChecks } from "../../drivers/omp/doctor-checks.ts";
+import {
+  describeUndiscovered,
+  hostChecks,
+  runChecks,
+  type SkillDiscovery,
+} from "../../drivers/omp/doctor-checks.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
 import { resolveOmpBin } from "../../drivers/omp/omp-bin.ts";
 import { loadOmpRun } from "../../drivers/omp/record.ts";
@@ -48,6 +53,15 @@ function readEnginesNode(): string {
   throw new Error(`package.json at ${pkgPath} has no engines.node string`);
 }
 
+function isResponseTimeout(context: unknown): boolean {
+  return (
+    typeof context === "object" &&
+    context !== null &&
+    !Array.isArray(context) &&
+    (context as Record<string, unknown>).responseTimeout === true
+  );
+}
+
 function probeTmuxVersion(env: NodeJS.ProcessEnv): Promise<string | null> {
   const { promise, resolve } = Promise.withResolvers<string | null>();
   const child = spawn("tmux", ["-V"], {
@@ -85,7 +99,8 @@ function probeTmuxVersion(env: NodeJS.ProcessEnv): Promise<string | null> {
 
 register({
   path: ["doctor"],
-  summary: "Check host prerequisites or report a run's omp model and isolation.",
+  summary:
+    "Check host prerequisites or report a run's omp model {provider, id, thinkingLevel} and isolation.",
   options: [
     {
       name: "--run",
@@ -268,9 +283,116 @@ register({
         thinkingLevel: omp.model.thinkingLevel,
       };
     }
+    const skillCopies = omp.skills ?? [];
+    let skillsDiscovery: SkillDiscovery[] | null = null;
+    let skillsDetail: string | null = null;
+    if (skillCopies.length > 0) {
+      const undiscovered = (): SkillDiscovery[] =>
+        skillCopies.map((skill) => ({
+          name: skill.name,
+          path: skill.path,
+          copiedTo: skill.copiedTo,
+          discovered: null,
+        }));
+      const failSkills = (reason: string, timedOut = false): void => {
+        const list = undiscovered();
+        skillsDiscovery = list;
+        skillsDetail = timedOut
+          ? reason
+          : `${reason}: ${describeUndiscovered(list)}`;
+      };
+      if (!hostAlive) {
+        failSkills("run host is not alive");
+      } else if (omp.socket === null) {
+        failSkills("Run host has no socket recorded");
+      } else {
+        const response = await hostRequest(omp.socket, {
+          op: "rpc",
+          command: { type: "get_available_commands" },
+          timeoutMs: 10000,
+        });
+        if (!response.ok) {
+          const timedOut =
+            isResponseTimeout(response.context) ||
+            response.message.startsWith("Timed out waiting for response to");
+          failSkills(
+            timedOut
+              ? "get_available_commands timed out"
+              : `get_available_commands failed: ${response.message}`,
+            timedOut,
+          );
+        } else {
+          let frame: Record<string, unknown> | null = null;
+          if (
+            typeof response.data === "object" &&
+            response.data !== null &&
+            !Array.isArray(response.data)
+          ) {
+            frame = response.data as Record<string, unknown>;
+          }
+          if (frame === null) {
+            failSkills("get_available_commands failed: invalid response");
+          } else if (frame.success !== true) {
+            const ompError =
+              typeof frame.error === "string" && frame.error.length > 0
+                ? frame.error
+                : "get_available_commands failed";
+            failSkills(`get_available_commands failed: ${ompError}`);
+          } else {
+            const frameData = frame.data;
+            let commands: unknown[] | null = null;
+            if (
+              typeof frameData === "object" &&
+              frameData !== null &&
+              !Array.isArray(frameData)
+            ) {
+              const candidate = (frameData as Record<string, unknown>).commands;
+              if (Array.isArray(candidate)) {
+                commands = candidate;
+              }
+            }
+            if (commands === null) {
+              failSkills(
+                "get_available_commands response had no commands array",
+              );
+            } else {
+              skillsDetail = null;
+              skillsDiscovery = skillCopies.map((skill) => {
+                const expectedName = `skill:${skill.name}`;
+                const discovered = commands.some((entry) => {
+                  if (
+                    typeof entry !== "object" ||
+                    entry === null ||
+                    Array.isArray(entry)
+                  ) {
+                    return false;
+                  }
+                  return (entry as Record<string, unknown>).name === expectedName;
+                });
+                return {
+                  name: skill.name,
+                  path: skill.path,
+                  copiedTo: skill.copiedTo,
+                  discovered,
+                };
+              });
+            }
+          }
+        }
+      }
+    }
     const checks = runChecks(
       state,
-      { hostAlive, ompAlive, sessionFile, getState: getStateCheck },
+      {
+        hostAlive,
+        ompAlive,
+        sessionFile,
+        getState: getStateCheck,
+        skills:
+          skillsDiscovery === null
+            ? null
+            : { list: skillsDiscovery, detail: skillsDetail },
+      },
       profilesDir,
     );
     const data = {
@@ -278,6 +400,7 @@ register({
       ompVersion: omp.version,
       extensions: omp.extensions,
       model,
+      ...(skillsDiscovery === null ? {} : { skills: skillsDiscovery }),
       isolation: {
         profile: state.profile,
         profileName: omp.profileName,
