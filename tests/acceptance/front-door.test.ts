@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   baseEnv,
@@ -238,6 +238,36 @@ test("Story 15: symlinked launcher runs version from another cwd", async () => {
     assert.equal(result.code, 0, result.stderr);
     const body = parseJsonObject(result.stdout);
     assert.deepEqual(body, {
+      ok: true,
+      command: "version",
+      data: { version: "0.1.0" },
+    });
+  });
+});
+
+test("Story 15: OMP_VERIFY_NODE selects the Node binary the launcher runs instead of PATH's node", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const repo = makeTempGitRepo(join(dir, "repo"));
+    const fakeBin = join(dir, "fake-bin");
+    mkdirSync(fakeBin, { recursive: true });
+    const fakeNode = join(fakeBin, "node");
+    writeFileSync(fakeNode, "#!/bin/sh\nexit 97\n");
+    chmodSync(fakeNode, 0o755);
+    const path = `${fakeBin}:${process.env.PATH ?? ""}`;
+
+    const viaPath = await spawnCli(["version"], {
+      cwd: repo,
+      env: { ...baseEnv(home), PATH: path, OMP_VERIFY_NODE: undefined },
+    });
+    assert.equal(viaPath.code, 97, "without OMP_VERIFY_NODE the launcher runs PATH's first node");
+
+    const viaOverride = await spawnCli(["version"], {
+      cwd: repo,
+      env: { ...baseEnv(home), PATH: path, OMP_VERIFY_NODE: process.execPath },
+    });
+    assert.equal(viaOverride.code, 0, viaOverride.stderr);
+    assert.deepEqual(parseJsonObject(viaOverride.stdout), {
       ok: true,
       command: "version",
       data: { version: "0.1.0" },

@@ -97,7 +97,9 @@ export async function hostChecks(
       : `node ${ports.nodeVersion} does not satisfy ${ports.enginesNode}`,
     ...(nodeOk
       ? {}
-      : { fix: `install Node ${ports.enginesNode} and put it first on PATH` }),
+      : {
+          fix: `install Node ${ports.enginesNode} and put it first on PATH, or set OMP_VERIFY_NODE to its node binary`,
+        }),
   });
   const tmux = await ports.tmuxVersion();
   checks.push({
