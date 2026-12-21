@@ -141,6 +141,10 @@ test("Story 8: omp launch --lane tmux starts omp in a dedicated detached tmux wi
     "--profile",
     `omp-verify-${id}`,
     "--no-extensions",
+    "--no-rules",
+    "--no-context-files",
+    "--config",
+    join(runDir, "omp-isolation.yml"),
     "--cwd",
     scratchDir,
     "--max-cost",
@@ -190,6 +194,47 @@ test("Story 8: omp launch --lane tmux starts omp in a dedicated detached tmux wi
   assert.equal(statePids[0]?.pgid, procPgrp(panePid));
   assert.equal(typeof statePids[0]?.startTime, "string");
   assert.ok((statePids[0]?.startTime as string).length > 0);
+});
+
+test("Story 1: omp launch --lane tmux writes omp-isolation.yml in the run dir and passes it via --config", async (t) => {
+  const testEnv = ompEnv();
+  const cwd = join(dirname(testEnv.home), "caller");
+  mkdirSync(cwd, { recursive: true });
+  const launch = await launchFake({
+    cwd,
+    env: testEnv.env,
+    scenario: TUI_SCENARIO_PATH,
+    args: ["--lane", "tmux", "--cols", "80", "--rows", "24"],
+  });
+  const data = launch.body.data as Record<string, unknown> | undefined;
+  const runId = typeof data?.runId === "string" ? data.runId : null;
+  t.after(() => {
+    if (runId !== null) {
+      killTmuxServer(`omp-verify-${runId}`);
+    }
+    killRecorded(testEnv.home);
+  });
+  assert.equal(launch.result.code, 0, launch.result.stdout + launch.result.stderr);
+  const launchData = launch.body.data as Record<string, unknown>;
+  const runDir = join(testEnv.home, "runs", launchData.runId as string);
+  const scratchDir = join(runDir, "scratch");
+  const overlayPath = join(runDir, "omp-isolation.yml");
+  assert.equal(
+    readFileSync(overlayPath, "utf8"),
+    "skills:\n  enableAgentsUser: false\n  enablePiUser: false\n",
+  );
+  const state = readState(runDir);
+  assert.deepEqual((state.omp as Record<string, unknown>).args, launchData.ompArgs);
+  const ompArgs = launchData.ompArgs as string[];
+  const cwdIndex = ompArgs.indexOf("--cwd");
+  assert.deepEqual(ompArgs.slice(cwdIndex - 4, cwdIndex + 2), [
+    "--no-rules",
+    "--no-context-files",
+    "--config",
+    overlayPath,
+    "--cwd",
+    scratchDir,
+  ]);
 });
 
 test("Story 8: tmux lane takes model and thinking from options, else launch config, else haiku/high", async (t) => {

@@ -10,7 +10,7 @@ import {
   type CleanupPorts,
 } from "../../core/cleanup-plan.ts";
 import { VerifyError } from "../../core/errors.ts";
-import { isValidRunId, readRun, runRoot, writeRunState } from "../../core/run-store.ts";
+import { isValidRunId, readRun, runRoot, updateRunState } from "../../core/run-store.ts";
 import { appendAndRebuild } from "../../drivers/omp/record.ts";
 import { groupAlive, procIdentity } from "../../drivers/process/proc-identity.ts";
 import { register } from "../registry.ts";
@@ -160,7 +160,11 @@ register({
     }
 
     if (state.cleanedAt === undefined) {
-      writeRunState(root, { ...state, cleanedAt: new Date().toISOString() });
+      updateRunState(root, runId, (current) =>
+        current.cleanedAt === undefined
+          ? { ...current, cleanedAt: new Date().toISOString() }
+          : current,
+      );
     }
     const data: Record<string, unknown> = {
       runId: state.runId,

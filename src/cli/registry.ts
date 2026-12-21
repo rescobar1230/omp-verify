@@ -13,6 +13,7 @@ export interface CommandSpec {
   summary: string;
   options: OptionSpec[];
   examples: string[];
+  notes?: string[];
   acceptsPositionals?: boolean;
   run(args: ParsedArgs, ctx: CommandContext): Promise<unknown>;
 }
@@ -46,6 +47,7 @@ export const GROUPS: GroupEntry[] = [
   { name: "init", summary: "Write a repo's verify skill: pinned config, SKILL.md and a seeded feature map." },
   { name: "map", summary: "Check a repo's feature map against the feature-map contract." },
   { name: "proof", summary: "Prove a repo's verify skill end to end and record the proof in its config." },
+  { name: "maintain", summary: "Drive every feature of a repo's verify skill live and decide one maintain outcome." },
   { name: "version", summary: "Print the omp-verify driver version." },
 ];
 
@@ -68,4 +70,17 @@ export const COMMANDS: CommandSpec[] = [];
 
 export function register(spec: CommandSpec): void {
   COMMANDS.push(spec);
+}
+
+export function valueOptionNames(): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const option of [
+    ...GLOBAL_OPTIONS,
+    ...COMMANDS.flatMap((command) => command.options),
+  ]) {
+    if (option.type !== "boolean") {
+      names.add(option.name);
+    }
+  }
+  return names;
 }

@@ -11,6 +11,20 @@ export interface DoctorCheck {
   fix?: string;
 }
 
+export interface SkillDiscovery {
+  name: string;
+  path: string;
+  copiedTo: string;
+  discovered: boolean | null;
+}
+
+export function describeUndiscovered(list: SkillDiscovery[]): string {
+  return list
+    .filter((skill) => skill.discovered !== true)
+    .map((skill) => `${skill.name} at ${skill.copiedTo}`)
+    .join(", ");
+}
+
 function nodeSatisfies(version: string, enginesNode: string): boolean {
   const major = Number.parseInt(version.split(".")[0] ?? "", 10);
   if (!Number.isFinite(major)) {
@@ -103,6 +117,7 @@ export function runChecks(
     ompAlive: boolean;
     sessionFile: string | null;
     getState: { ok: boolean; detail: string } | null;
+    skills: { list: SkillDiscovery[]; detail: string | null } | null;
   },
   profilesDir: string,
 ): DoctorCheck[] {
@@ -182,6 +197,24 @@ export function runChecks(
       ...(inside
         ? {}
         : { fix: `use a session file inside ${expectedProfile}` }),
+    });
+  }
+  if (live.skills !== null) {
+    const missing = live.skills.list.filter((skill) => skill.discovered !== true);
+    const skillsOk = missing.length === 0;
+    const detail = skillsOk
+      ? `all ${live.skills.list.length} skills discovered`
+      : (live.skills.detail ?? describeUndiscovered(live.skills.list));
+    checks.push({
+      name: "skills",
+      ok: skillsOk,
+      required: true,
+      detail,
+      ...(skillsOk
+        ? {}
+        : {
+            fix: `check the SKILL.md frontmatter name and description of ${missing[0]?.path ?? ""}, then omp-verify omp stop --run ${state.runId} and omp-verify omp launch`,
+          }),
     });
   }
   return checks;

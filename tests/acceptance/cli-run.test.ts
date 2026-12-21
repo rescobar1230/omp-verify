@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { test } from "node:test";
 import {
   chmodSync,
@@ -873,5 +873,175 @@ test("Story 17: cleanup during a live cli run keeps cleanedAt and cli run exits 
       false,
       JSON.stringify(state),
     );
+  });
+});
+
+test("Story 12: concurrent cleanup and cli run keep cleanedAt and drop the command entry (D93)", async (t) => {
+  await withTempDir(async (dir) => {
+    const { home, caller } = await setupDir(dir);
+    const env = {
+      OMP_VERIFY_HOME: home,
+      OMP_VERIFY_PROFILES_DIR: join(dir, "profiles"),
+    };
+    const runsDir = join(home, "runs");
+    const trackedChildren: ChildProcess[] = [];
+    const trackedPids: number[] = [];
+    const killGroup = (pid: number): void => {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // Process group already gone.
+      }
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Process already gone.
+      }
+    };
+    t.after(() => {
+      killRecorded(home);
+      for (const pid of trackedPids) {
+        killGroup(pid);
+      }
+      for (const child of trackedChildren) {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL");
+        }
+      }
+    });
+
+    for (let iteration = 0; iteration < 10; iteration++) {
+      const pidFile = join(dir, `child-${iteration}.pid`);
+      const beforeRuns = existsSync(runsDir)
+        ? new Set(readdirSync(runsDir))
+        : new Set<string>();
+      const cliRun = spawn(
+        BIN_PATH,
+        [
+          "cli",
+          "run",
+          "--",
+          "sh",
+          "-c",
+          `echo $$ > ${JSON.stringify(pidFile)}; sleep 0.3`,
+        ],
+        {
+          cwd: caller,
+          env: { ...process.env, ...env },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      trackedChildren.push(cliRun);
+      let stdout = "";
+      let stderr = "";
+      cliRun.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      cliRun.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+
+      // Integration test against OS processes: real deadline polling is required.
+      const deadline = Date.now() + 10000;
+      let childPid: number | null = null;
+      let runId: string | null = null;
+      let commandEntry: Record<string, unknown> | null = null;
+      while (
+        Date.now() < deadline &&
+        (childPid === null || runId === null || commandEntry === null)
+      ) {
+        if (childPid === null && existsSync(pidFile)) {
+          const parsedPid = Number(readFileSync(pidFile, "utf8").trim());
+          if (Number.isInteger(parsedPid) && parsedPid > 0) {
+            childPid = parsedPid;
+            trackedPids.push(parsedPid);
+          }
+        }
+        if (existsSync(runsDir)) {
+          const names = readdirSync(runsDir).filter(
+            (name) =>
+              !beforeRuns.has(name) &&
+              existsSync(join(runsDir, name, "state.json")),
+          );
+          if (names.length === 1) {
+            runId = names[0] ?? null;
+            const state = JSON.parse(
+              readFileSync(join(runsDir, names[0] ?? "", "state.json"), "utf8"),
+            ) as { pids?: unknown };
+            if (Array.isArray(state.pids)) {
+              const found = state.pids.find(
+                (entry) =>
+                  typeof entry === "object" &&
+                  entry !== null &&
+                  (entry as Record<string, unknown>).role === "command",
+              );
+              if (found !== undefined) {
+                commandEntry = found as Record<string, unknown>;
+              }
+            }
+          }
+        }
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
+      }
+      assert.ok(childPid !== null, `iteration ${iteration}: command child wrote its pid file`);
+      assert.ok(runId !== null, `iteration ${iteration}: cli run state.json appeared`);
+      assert.ok(commandEntry !== null, `iteration ${iteration}: command entry recorded`);
+      const iterationRunId = runId;
+
+      const cleanup = spawnCli(["cleanup", "--run", iterationRunId], {
+        cwd: caller,
+        env,
+      });
+
+      const closed = Promise.withResolvers<void>();
+      if (cliRun.exitCode !== null || cliRun.signalCode !== null) {
+        closed.resolve();
+      } else {
+        cliRun.once("close", () => closed.resolve());
+      }
+      const closeTimeout = Promise.withResolvers<never>();
+      const closeTimer = setTimeout(
+        () => closeTimeout.reject(new Error(`iteration ${iteration}: cli run did not exit`)),
+        10000,
+      );
+      try {
+        await Promise.race([closed.promise, closeTimeout.promise]);
+      } finally {
+        clearTimeout(closeTimer);
+      }
+      const cleaned = await cleanup;
+      assert.equal(cleaned.code, 0, cleaned.stdout + cleaned.stderr);
+
+      const body = parseJsonObject(stdout);
+      assert.equal(body.command, "cli run", stdout + stderr);
+      if (body.ok === false) {
+        const error = body.error as Record<string, unknown>;
+        assert.equal(
+          String(error.message).includes("Unexpected error"),
+          false,
+          `iteration ${iteration}: ${stdout}`,
+        );
+        assert.equal(typeof error.fix, "string", stdout);
+      } else {
+        assert.equal(body.ok, true, stdout + stderr);
+      }
+
+      const runDir = join(runsDir, iterationRunId);
+      const state = JSON.parse(readFileSync(join(runDir, "state.json"), "utf8")) as {
+        cleanedAt?: unknown;
+        pids?: Array<{ role?: unknown }>;
+      };
+      assert.equal(
+        typeof state.cleanedAt,
+        "string",
+        `iteration ${iteration}: ${JSON.stringify(state)}`,
+      );
+      const pids = state.pids ?? [];
+      assert.equal(
+        pids.some((entry) => entry.role === "command"),
+        false,
+        `iteration ${iteration}: ${JSON.stringify(state)}`,
+      );
+    }
   });
 });

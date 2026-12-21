@@ -152,6 +152,10 @@ test("Story 1: omp launch returns protocolVersion 2 with isolated omp argv and e
     "--profile",
     `omp-verify-${runId}`,
     "--no-extensions",
+    "--no-rules",
+    "--no-context-files",
+    "--config",
+    join(runDir, "omp-isolation.yml"),
     "--cwd",
     join(runDir, "scratch"),
     "--max-cost",
@@ -220,6 +224,44 @@ test("Story 1: omp launch returns protocolVersion 2 with isolated omp argv and e
     readFileSync(join(runDir, "evidence", "summary.json"), "utf8"),
   ) as Record<string, unknown>;
   assert.deepEqual(onDisk, summary);
+});
+
+test("Story 1: omp launch writes omp-isolation.yml in the run dir before omp starts and passes it via --config", async (t) => {
+  const testEnv = ompEnv();
+  t.after(() => killRecorded(testEnv.home));
+  const cwd = join(dirname(testEnv.home), "caller");
+  mkdirSync(cwd, { recursive: true });
+  const launch = await launchFake({ cwd, env: testEnv.env });
+  assert.equal(launch.result.code, 0, launch.result.stdout + launch.result.stderr);
+  const data = launch.body.data as Record<string, unknown>;
+  const runDir = data.runDir as string;
+  const overlayPath = join(runDir, "omp-isolation.yml");
+  assert.equal(
+    readFileSync(overlayPath, "utf8"),
+    "skills:\n  enableAgentsUser: false\n  enablePiUser: false\n",
+  );
+  assert.equal(existsSync(join(runDir, "scratch", "omp-isolation.yml")), false);
+  const state = JSON.parse(
+    readFileSync(join(runDir, "state.json"), "utf8"),
+  ) as Record<string, unknown>;
+  assert.deepEqual((state.omp as Record<string, unknown>).args, data.ompArgs);
+  const rpcStart = launch.records.find(
+    (record) =>
+      record.event === "start" &&
+      Array.isArray(record.argv) &&
+      record.argv.includes("--mode"),
+  );
+  assert.ok(rpcStart, `no RPC start record in ${JSON.stringify(launch.records)}`);
+  const argv = rpcStart.argv as string[];
+  const cwdIndex = argv.indexOf("--cwd");
+  assert.deepEqual(argv.slice(cwdIndex - 4, cwdIndex + 2), [
+    "--no-rules",
+    "--no-context-files",
+    "--config",
+    overlayPath,
+    "--cwd",
+    join(runDir, "scratch"),
+  ]);
 });
 
 test("Story 13: omp stop --dry-run lists recorded pids without contacting the host or signalling", async (t) => {
@@ -1032,6 +1074,11 @@ test("Story 15: omp --help lists launch and stop; each command help lists option
       for (const name of ["--omp-bin", "--max-cost", "--max-time", "--startup-timeout"]) {
         assert.ok(names.includes(name), `missing ${name}`);
       }
+      const summary = data.summary as string;
+      assert.ok(
+        summary.includes("{provider, id, thinkingLevel, source}"),
+        `launch --help summary must name data.model fields: ${summary}`,
+      );
       const startup = options.find((option) => option.name === "--startup-timeout");
       assert.equal(startup?.default, 30);
     } else {

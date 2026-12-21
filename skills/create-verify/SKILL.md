@@ -13,11 +13,13 @@ The skill adds no timeout of its own. Waits use the CLI's limits, including `pro
 
 ## Steps
 
-1. Clean base. Check the worktree and run the repo's own check command from `detect` `harnesses`: an `npm-script` named `check` or `test`, or `pytest`. Before `detect` has run, read the command from the repo manifest and confirm it against `detect` in step 3.
+1. Clean base. Check the worktree and run the one `detect` `harnesses` reports among the supported check commands (`npm run check`, `npm test`, `pytest`). Before `detect` has run, read the command from the repo manifest and confirm it against `detect` in step 3.
 
 ```sh
 git status --porcelain
 npm run check
+npm test
+pytest
 ```
 
 Observable result: `git status --porcelain` shows no unexpected changes and the check command exits 0. If the base fails, fix it first or report it to the owner and stop. A skill written against a broken base is wrong.
@@ -54,19 +56,21 @@ omp-verify init --model <provider/id>
 omp-verify init --force
 ```
 
-Observable result: `init --dry-run` exits 0 with `data.dryRun: true` and writes nothing. If an existing skill is present without `--force`, `dry-run` exits 0 with `data.refused: true`; stop and confirm with the owner before using `--force`. The real `omp-verify init` exits 0 and writes `.omp/skills/verify/config.json`, `.omp/skills/verify/SKILL.md`, `.omp/skills/verify/features/README.md`, and seeded feature files. Exit 1 with rule `map-empty` means no feature candidates were seeded; continue with step 5 and add feature files from source.
+Observable result: `init --dry-run` exits 0 with `data.dryRun: true` and writes nothing. With zero seeded candidates, `init --dry-run` also exits 1 `map-empty` before any `refused` result. If an existing skill is present without `--force`, `dry-run` exits 0 with `data.refused: true`; stop and confirm with the owner before using `--force`. The real `omp-verify init` exits 0 and writes `.omp/skills/verify/config.json`, `.omp/skills/verify/SKILL.md`, `.omp/skills/verify/features/README.md`, and seeded feature files. Exit 1 with rule `map-empty` means no feature candidates were seeded; continue with step 5 and add feature files from source.
 
-5. Rewrite the feature map from source. Start with every seeded `features/<id>.md`. If the seeded candidate list is short, add up to five features found in source: commands, tools, routes, and docs. Update `features/README.md` so each feature file is linked once by bare file name, with no dead or duplicate entries.
+5. Rewrite the feature map from source. Start with every seeded `features/<id>.md`. If the seeded candidate list is short, add up to five features found in source: commands, tools, routes, and docs, and update `features/README.md` for them.
+
+Read the feature-file grammar and index rule from `features/README.md` and `omp-verify map check --help`:
 
 ```sh
-ls .omp/skills/verify/features
+omp-verify map check --help
 ```
 
-For each feature file, read the source and write an H1 title, a one-line summary, and exactly four H2 sections in this order: `Sub-features`, `How to get to it (user POV)`, `Driving it with omp-verify`, `Gotchas`. State the sub-features as bullets and the user's real entry point. Put preconditions first: the first top-level bullet under `Driving it with omp-verify` is `- Preconditions:` with at least one nested `- ` bullet. Then write numbered steps as `- Step <n>: <action>` with one nested `- Command:` and one nested `- Result:`. The command is one inline code span starting with `omp-verify ` and gives the real command; the result states the observable result. Steps number from 1 in order, with no gaps and no duplicates.
+For each feature file, read the source and fill every section. A `Result:` states only what the step's command asserts: its exit code, its envelope fields, and the assertions it names (for example `assertion \`tools: called shout\` passed`), never a value the command does not check.
 
-Placeholders in commands are only `<run-id>` and `<repo>`. Do not use shell expansion or operators. Never weaken a journey: a missing precondition makes the journey fail and goes into `Gotchas`. Driving steps never launch, stop, clean up, or prove; `proof run` owns those phases.
+Fill `Gotchas` from source: required inputs, side effects, and every missing precondition. Never weaken a journey: a missing precondition makes the journey fail and goes into `Gotchas`. Driving steps never launch, stop, clean up, or prove; `proof run` owns those phases.
 
-Observable result: every feature file has the four H2 sections and the driving grammar, rewritten from source with real commands and results.
+Observable result: every feature file follows the grammar from `features/README.md` and `omp-verify map check --help`, rewritten from source with real commands and results.
 
 6. Check the feature map.
 
@@ -74,7 +78,7 @@ Observable result: every feature file has the four H2 sections and the driving g
 omp-verify map check
 ```
 
-Observable result: exit 0 with `data.ok: true`, the index ok, and every feature ok. Otherwise exit 1 `check_failed`; fix each problem listed in `error.context` at its `<file>:<line>` from `error.fix`, then rerun.
+Observable result: exit 0 with `data.ok: true`, the index ok, and every feature ok. Otherwise exit 1 `check_failed`; every problem is listed in `error.context` (`index.problems`, `features[].problems`), and `error.fix` names only the first. Fix the problems, then rerun.
 
 7. Prove the skill once end to end.
 
@@ -103,7 +107,7 @@ omp-verify evidence --run <proven.runId>
 
 Observable result: `data.cleaned` is `true`, and `data.files` holds `events.jsonl` and `summary.json`. Read `.omp/skills/verify/config.json` and confirm `proven` is non-null. If either check fails, return to step 7.
 
-9. Hand over. List the files written under `.omp/skills/verify/`, the proven feature, the evidence directory, and every feature not yet proven live. Point the owner to the maintain mode, `maintain-verify` (Slice 4), for the rest.
+9. Hand over. List the files written under `.omp/skills/verify/`, the proven feature, the evidence directory, and every feature not yet proven live. Point the owner to the maintain mode, `maintain-verify`, for the rest.
 
 ```sh
 git status --short .omp/skills/verify

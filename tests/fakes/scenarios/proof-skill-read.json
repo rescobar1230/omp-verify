@@ -18,6 +18,14 @@
       }
     },
     "set_model": { "success": true, "data": {} },
+    "get_available_commands": {
+      "success": true,
+      "data": {
+        "commands": [
+          { "name": "skill:hello-skill", "source": "skill" }
+        ]
+      }
+    },
     "get_state": {
       "success": true,
       "data": {

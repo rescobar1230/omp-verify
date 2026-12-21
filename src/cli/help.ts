@@ -14,6 +14,7 @@ export interface HelpData {
   subcommands: Array<{ name: string; summary: string }>;
   options: OptionSpec[];
   examples: string[];
+  notes?: string[];
 }
 
 function serializeOption(option: OptionSpec): OptionSpec {
@@ -74,6 +75,7 @@ function commandHelp(spec: CommandSpec): HelpData {
     subcommands: directSubcommands(spec.path),
     options,
     examples: [...spec.examples],
+    ...(spec.notes === undefined ? {} : { notes: [...spec.notes] }),
   };
 }
 

@@ -878,6 +878,16 @@ test("Story 4/15: omp tools --help lists call fields, expect options, assertion 
   for (const field of CallKeys) {
     assert.ok(helpText.includes(field), `help must document call field ${field}`);
   }
+  const summary = data.summary as string;
+  assert.ok(summary.includes("via"), `help summary must document via: ${summary}`);
+  assert.ok(
+    summary.includes('"bash" when the call was a bash tool-command dispatch'),
+    `help summary must state via is "bash" on bash dispatch: ${summary}`,
+  );
+  assert.ok(
+    summary.includes("absent otherwise"),
+    `help summary must state via is absent otherwise: ${summary}`,
+  );
   const lower = helpText.toLowerCase();
   assert.ok(lower.includes("mcp"), "help must mention MCP tools");
   assert.ok(

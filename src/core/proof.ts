@@ -159,6 +159,7 @@ export interface PhaseResult {
   durationMs: number;
   timedOut: boolean;
   envelope: unknown;
+  failureDetail?: string;
 }
 
 export function proofOutcome(input: {

@@ -1,22 +1,27 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { VerifyError } from "../../core/errors.ts";
 import { newRunId } from "../../core/run-id.ts";
 import {
   createRun,
   runRoot,
-  writeRunState,
+  updateRunState,
   type RunState,
 } from "../../core/run-store.ts";
 import { resolveCaps } from "../../drivers/omp/caps.ts";
 import { extensionStatus, resolveExtensions } from "../../drivers/omp/extensions.ts";
 import { resolveSkills, copySkills, type SkillCopy, type SkillSpec } from "../../drivers/omp/skills.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
-import { ompArgs, ompEnv, profileName } from "../../drivers/omp/isolation.ts";
+import {
+  ISOLATION_OVERLAY,
+  ompArgs,
+  ompEnv,
+  profileName,
+} from "../../drivers/omp/isolation.ts";
 import { selectModel, type ListedModel } from "../../drivers/omp/model-select.ts";
 import { resolveOmpBin } from "../../drivers/omp/omp-bin.ts";
 import { readEvents, recordEvent } from "../../drivers/omp/record.ts";
@@ -189,6 +194,21 @@ function copySkillsForRun(
   }
 }
 
+function writeIsolationOverlay(runDir: string, runId: string): string {
+  const overlayPath = resolve(runDir, "omp-isolation.yml");
+  try {
+    writeFileSync(overlayPath, ISOLATION_OVERLAY);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new VerifyError(
+      "precondition",
+      `Failed to write isolation overlay ${overlayPath}: ${message}`,
+      `omp-verify cleanup --run ${runId}`,
+    );
+  }
+  return overlayPath;
+}
+
 function procPgid(pid: number): number {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -308,10 +328,12 @@ async function launchTmuxLane(
   const state = createRun(root, "omp", runId);
   const scratchDir = state.scratchDir;
   const skillCopies = copySkillsForRun(skillSpecs, scratchDir, runId);
+  const overlayPath = writeIsolationOverlay(dirname(scratchDir), runId);
   const extensions = extensionSpecs.map((spec) => spec.path);
   const ompArguments = ompArgs({
     runId,
     scratchDir,
+    overlayPath,
     extensions,
     maxCostUsd: caps.maxCostUsd,
     maxTimeSec: caps.maxTimeSec,
@@ -345,10 +367,7 @@ async function launchTmuxLane(
   if (identity.alive) {
     pidEntry.startTime = identity.startTime;
   }
-  state.profile = profile;
-  state.tmux = target;
-  state.pids.push(pidEntry);
-  state.omp = {
+  const ompState: NonNullable<RunState["omp"]> = {
     lane: "tmux",
     bin: ompBin,
     version: ompVersion,
@@ -359,7 +378,17 @@ async function launchTmuxLane(
     skills: skillCopies,
     caps,
   };
-  writeRunState(root, state);
+  const written = updateRunState(root, runId, (current) => ({
+    ...current,
+    profile,
+    tmux: target,
+    pids: [...current.pids, pidEntry],
+    omp: ompState,
+  }));
+  state.profile = written.profile;
+  state.tmux = written.tmux;
+  state.pids = written.pids;
+  state.omp = written.omp;
   await recordEvent(root, state, { type: "skills", skills: skillCopies });
 
   return {
@@ -375,14 +404,17 @@ async function launchTmuxLane(
   };
 }
 
-function addRecordedPid(state: RunState, pid: number, role: string): void {
+function recordedPidEntry(
+  pid: number,
+  role: string,
+): RunState["pids"][number] {
   const identity = procIdentity(pid);
-  state.pids.push({
+  return {
     pid,
     pgid: pid,
     role,
     ...(identity.alive ? { startTime: identity.startTime } : {}),
-  });
+  };
 }
 
 async function terminateProcessGroups(pids: number[]): Promise<void> {
@@ -415,7 +447,8 @@ async function terminateProcessGroups(pids: number[]): Promise<void> {
 
 register({
   path: ["omp", "launch"],
-  summary: "Launch an isolated omp under a detached run host and wait for protocol negotiation.",
+  summary:
+    "Launch an isolated omp under a detached run host and wait for protocol negotiation; data.model is {provider, id, thinkingLevel, source}.",
   options: [
     {
       name: "--omp-bin",
@@ -588,14 +621,20 @@ register({
     const profile = join(profilesDir, profileName(runId));
 
     const state = createRun(root, "omp", runId);
-    state.profile = profile;
-    writeRunState(root, state);
+    const withProfile = updateRunState(root, runId, (current) => ({
+      ...current,
+      profile,
+    }));
+    state.profile = withProfile.profile;
+    state.pids = withProfile.pids;
 
     const scratchDir = state.scratchDir;
     const skillCopies = copySkillsForRun(skillSpecs, scratchDir, runId);
+    const overlayPath = writeIsolationOverlay(runDir, runId);
     const ompArguments = ompArgs({
       runId,
       scratchDir,
+      overlayPath,
       extensions,
       maxCostUsd,
       maxTimeSec,
@@ -624,8 +663,12 @@ register({
         "omp-verify doctor",
       );
     }
-    addRecordedPid(state, hostPid, "host");
-    writeRunState(root, state);
+    const hostEntry = recordedPidEntry(hostPid, "host");
+    const withHost = updateRunState(root, runId, (current) => ({
+      ...current,
+      pids: [...current.pids, hostEntry],
+    }));
+    state.pids = withHost.pids;
 
     const startupTimeoutSec = startupTimeoutOpt;
     const startedAt = Date.now();
@@ -655,7 +698,7 @@ register({
                   "omp-verify doctor",
                 );
               }
-              addRecordedPid(state, ompPid, "omp");
+              const ompEntry = recordedPidEntry(ompPid, "omp");
               const status = extensionStatus(
                 extensionSpecs,
                 startupExtensionErrors(state.evidenceDir),
@@ -814,7 +857,7 @@ register({
                 thinkingLevel: choice.thinkingLevel,
                 source: choice.source,
               };
-              state.omp = {
+              const ompState: NonNullable<RunState["omp"]> = {
                 lane: "rpc",
                 bin: ompBin,
                 version: ompVersion,
@@ -826,7 +869,13 @@ register({
                 caps,
                 model,
               };
-              writeRunState(root, state);
+              const withOmp = updateRunState(root, runId, (current) => ({
+                ...current,
+                pids: [...current.pids, ompEntry],
+                omp: ompState,
+              }));
+              state.pids = withOmp.pids;
+              state.omp = withOmp.omp;
               const extensionsRecord = await hostRequest(socketPath, {
                 op: "record",
                 event: {
