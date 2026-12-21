@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { VerifyError } from "../../core/errors.ts";
 import { isPositiveFinite } from "../../drivers/omp/caps.ts";
@@ -28,43 +28,14 @@ import {
 import { gitAvailable, gitDirtyPaths, gitHead } from "../../drivers/repo/git.ts";
 import {
   createReport,
+  hashBytes,
   maintainReportPath,
   readReport,
+  skillFileHashes,
   updateReport,
 } from "../../drivers/repo/maintain-store.ts";
 import { defaultMapDir, readMapFiles } from "../../drivers/repo/map-files.ts";
 import { register, valueOptionNames } from "../registry.ts";
-
-function hashBytes(bytes: Buffer): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-function skillFileHashes(repoRoot: string): Record<string, string> {
-  const files: Record<string, string> = {};
-  const walk = (absoluteDir: string, relativeDir: string): void => {
-    let entries;
-    try {
-      entries = readdirSync(absoluteDir, { withFileTypes: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return;
-      }
-      throw error;
-    }
-    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    for (const entry of entries) {
-      const full = join(absoluteDir, entry.name);
-      const rel = `${relativeDir}/${entry.name}`;
-      if (entry.isDirectory()) {
-        walk(full, rel);
-      } else if (entry.isFile()) {
-        files[rel] = hashBytes(readFileSync(full));
-      }
-    }
-  };
-  walk(join(repoRoot, ".omp", "skills", "verify"), ".omp/skills/verify");
-  return files;
-}
 
 function doctorFailureGate(passId: string, doctorFailures: number): VerifyError {
   return new VerifyError(
@@ -118,14 +89,19 @@ function buildDriveRecord(
     .filter((value): value is string => typeof value === "string");
   const failure = drive.failed;
   let failedStep: DriveRecord["failedStep"] = null;
-  if (failure !== null && failure.result.phase === "drive") {
-    const match = /^Step (\d+): (.*)$/.exec(failure.label);
-    failedStep = {
-      n: match === null ? 0 : Number.parseInt(match[1] ?? "0", 10),
-      action: match === null ? failure.label : (match[2] ?? ""),
-      command: [...failure.result.argv],
-      error: resultError(failure.result),
-    };
+  let failedCommand: DriveRecord["failedCommand"] = null;
+  if (failure !== null) {
+    const error = resultError(failure.result);
+    failedCommand = { argv: [...failure.result.argv], error };
+    if (failure.result.phase === "drive") {
+      const match = /^Step (\d+): (.*)$/.exec(failure.label);
+      failedStep = {
+        n: match === null ? 0 : Number.parseInt(match[1] ?? "0", 10),
+        action: match === null ? failure.label : (match[2] ?? ""),
+        command: [...failure.result.argv],
+        error,
+      };
+    }
   }
   return {
     feature,
@@ -133,6 +109,7 @@ function buildDriveRecord(
     ok: failure === null,
     failedPhase: failure?.result.phase ?? null,
     failedStep,
+    failedCommand,
     doctor,
     runIds: [...drive.runIds],
     evidenceDirs,

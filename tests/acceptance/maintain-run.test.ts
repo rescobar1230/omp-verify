@@ -1317,6 +1317,6 @@ test("Story 15: maintain run --help lists its options and examples and maintain 
   const subcommands = groupData.subcommands as Array<Record<string, unknown>>;
   assert.deepEqual(
     subcommands.map((entry) => entry.name),
-    ["run"],
+    ["mark", "outcome", "run"],
   );
 });
