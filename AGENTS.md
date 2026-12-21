@@ -12,7 +12,7 @@ Shared verification toolkit for omp and CLI surfaces. Every command prints one J
 
 ## Layout
 
-- `bin/omp-verify`: POSIX sh launcher that resolves its own path and runs `src/cli/main.ts` through Node and tsx.
+- `bin/omp-verify`: POSIX sh launcher that resolves its own path and runs `src/cli/main.ts` through Node and tsx. It runs `$OMP_VERIFY_NODE` when set, else the first `node` on `PATH`, so a host whose default Node is outside `engines` can point it at a Node 26 binary.
 - `src/core/`: host-free rules and state (`errors.ts`, `config.ts`, `maintain.ts` for maintain report and outcome rules).
 - `src/cli/`: control CLI front door (`main.ts`, `output.ts`, `help.ts`, `registry.ts`, `commands/`).
 - `src/drivers/<kind>/`: surface adapters (`src/drivers/cli/` holds the CLI driver; `src/drivers/omp/` holds the omp RPC frame decoder, isolation argument/env builder, run host, host socket client, binary resolver and evidence record helpers).
