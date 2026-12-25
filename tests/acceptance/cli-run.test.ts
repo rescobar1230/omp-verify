@@ -232,13 +232,10 @@ test("Story 10: cli run refuses --env and --pass-env overrides of HOME and TMPDI
 test("Story 10: cli run --timeout kills a long command and fails with check_failed", async () => {
   await withTempDir(async (dir) => {
     const { home, caller } = await setupDir(dir);
-    const started = Date.now();
     const result = await spawnCli(
-      ["cli", "run", "--timeout", "1", "--", "sleep", "30"],
+      ["cli", "run", "--timeout", "1", "--", "sh", "-c", "echo $$; sleep 30; echo survived"],
       { cwd: caller, env: baseEnv(home) },
     );
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < 15000, `timeout run took ${elapsed} ms`);
     assert.equal(result.code, 1, result.stderr);
     const body = parseJsonObject(result.stdout);
     assert.equal(body.ok, false);
@@ -248,6 +245,23 @@ test("Story 10: cli run --timeout kills a long command and fails with check_fail
     const data = error.context as unknown as RunData;
     assert.equal(data.timedOut, true);
     assert.match(data.runId, RUN_ID_PATTERN);
+    // Killed, not finished: the command died by the timeout's SIGTERM before its last line.
+    assert.equal(data.signal, "SIGTERM");
+    assert.equal(data.exitCode, null);
+    assert.ok(!data.stdout.includes("survived"), data.stdout);
+    const pid = Number(data.stdout.trim());
+    assert.ok(Number.isInteger(pid) && pid > 0, data.stdout);
+    // The whole process group is gone: no `sleep` survives the shell.
+    assert.throws(() => process.kill(-pid, 0), { code: "ESRCH" });
+    // The run record reports the 1 s cap it enforced.
+    const summary = JSON.parse(readFileSync(join(data.evidenceDir, "summary.json"), "utf8")) as {
+      commands: { timedOut: boolean }[];
+      assertions: { name: string; passed: boolean; detail: string }[];
+    };
+    assert.deepEqual(summary.commands.map((c) => c.timedOut), [true]);
+    assert.deepEqual(summary.assertions, [
+      { name: "timeout", passed: false, detail: "exceeded 1s" },
+    ]);
     assert.deepEqual(readdirSync(caller), []);
   });
 });
