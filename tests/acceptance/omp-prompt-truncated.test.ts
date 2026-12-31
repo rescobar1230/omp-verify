@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { once } from "node:events";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { hostRequest, type HostRequest } from "../../src/drivers/omp/host-client.ts";
 import {
   BASIC_SCENARIO_PATH,
   killRecorded,
@@ -73,7 +76,11 @@ async function launch(t: TestContext, maxLogBytes: number, fake: Json, args: str
   });
   const launched = await launchFake({ cwd, env: testEnv.env, scenario: fake, args });
   assert.equal(launched.result.code, 0, launched.result.stdout + launched.result.stderr);
-  const { runId, runDir } = launched.body.data as { runId: string; runDir: string };
+  const { runId, runDir, socket } = launched.body.data as {
+    runId: string;
+    runDir: string;
+    socket: string;
+  };
 
   const prompt = async (...options: string[]) => {
     const result = await spawnCli(["omp", "prompt", "--run", runId, ...options, "--", "go"], {
@@ -97,7 +104,39 @@ async function launch(t: TestContext, maxLogBytes: number, fake: Json, args: str
     assert.ok(marker !== undefined, "the log holds no marker");
     return { seq: marker.seq, maxLogBytes };
   };
-  return { prompt, cut };
+  return { prompt, cut, runDir, socket };
+}
+
+/** Relays `omp prompt` to the run host, and runs `act` while its command record is awaited. */
+async function beforeCommandRecord(
+  t: TestContext,
+  run: { runDir: string; socket: string },
+  act: () => Promise<void> | void,
+): Promise<void> {
+  const relay = join(run.runDir, "tap.sock");
+  const server = createServer((client) => {
+    let line = "";
+    client.setEncoding("utf8");
+    client.on("data", async (chunk: string) => {
+      line += chunk;
+      if (!line.endsWith("\n")) {
+        return;
+      }
+      const request = JSON.parse(line) as HostRequest;
+      if (request.op === "record" && request.event.type === "command") {
+        await act();
+      }
+      client.end(`${JSON.stringify(await hostRequest(run.socket, request))}\n`);
+    });
+  });
+  const listening = once(server, "listening");
+  server.listen(relay);
+  await listening;
+  t.after(() => server.close());
+  const statePath = join(run.runDir, "state.json");
+  const state = JSON.parse(readFileSync(statePath, "utf8")) as { omp: Json };
+  state.omp.socket = relay;
+  writeFileSync(statePath, JSON.stringify(state));
 }
 
 test("Story 6: a prompt on a truncated log succeeds and reports the cut; a complete log has no such key", async (t) => {
@@ -222,6 +261,35 @@ test("Story 6: a successful prompt reports a cut made while its spend was read",
   assert.equal(prompt.code, 0, JSON.stringify(prompt));
   assert.deepEqual(prompt.data.evidenceTruncated, run.cut());
   assert.equal(prompt.data.finalText, "final");
+});
+
+test("Story 6: a successful prompt reports a cut made while its command was recorded", async (t) => {
+  const flood = { success: true, data: null, before: [agentEnd("x".repeat(30000))] };
+  const run = await launch(
+    t,
+    20000,
+    scenario([[agentEnd("final"), promptResult(), sessionSettled]], {}, { flood }),
+  );
+  await beforeCommandRecord(t, run, async () => {
+    await hostRequest(run.socket, { op: "rpc", command: { type: "flood" } });
+  });
+
+  const prompt = await run.prompt();
+  assert.equal(prompt.code, 0, JSON.stringify(prompt));
+  assert.deepEqual(prompt.data.evidenceTruncated, run.cut());
+  assert.equal(prompt.data.finalText, "final");
+});
+
+test("Story 6: a time cap logged just after an omp exit is still reported", async (t) => {
+  const run = await launch(t, NO_CUT, scenario([[{ exit: 3 }]]));
+  await beforeCommandRecord(t, run, () => {
+    const capHit = { type: "cap_hit", cap: "time", by: "omp", at: new Date().toISOString(), seq: 1000 };
+    appendFileSync(join(run.runDir, "evidence", "events.jsonl"), `${JSON.stringify(capHit)}\n`);
+  });
+
+  const prompt = await run.prompt();
+  assert.equal(prompt.code, 1, JSON.stringify(prompt));
+  assert.equal(prompt.error.context.cap, "time", prompt.error.message);
 });
 
 test("Story 9: omp prompt help says malformedFrames is a lower bound on a truncated log", async () => {

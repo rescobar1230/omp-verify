@@ -727,14 +727,14 @@ register({
           metrics,
           spendUsd,
         });
-        const eventsAfter = readEvents(state.evidenceDir);
-        const truncated = reportTruncation(data, eventsAfter);
         await recordPromptCommand(root, state, {
           promptId,
           status: result === null ? null : result.status,
           sessionSettled: false,
           exitCode: 1,
         });
+        const eventsAfter = readEvents(state.evidenceDir);
+        const truncated = reportTruncation(data, eventsAfter);
         if (isCostCap(result)) {
           const maxCostUsd = state.omp?.caps?.maxCostUsd ?? DEFAULT_MAX_COST_USD;
           throw costCapError(maxCostUsd, data);
@@ -865,7 +865,6 @@ register({
       metrics,
       spendUsd,
     });
-    reportTruncation(data, events);
     const succeeded =
       metrics.unanswered.length === 0 &&
       (result === null ? settleState.agentInvoked === false : status === "completed");
@@ -876,6 +875,8 @@ register({
       sessionSettled,
       exitCode,
     });
+    // Read after the record, so the data reports a cut made while it was awaited.
+    reportTruncation(data, readEvents(state.evidenceDir));
     const uiError = unansweredUiError(metrics, data);
     if (uiError !== null) {
       throw uiError;
