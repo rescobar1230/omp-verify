@@ -109,8 +109,9 @@ export async function recordAssertion(
 
 /**
  * Decides from `events` and records the assertions. If the log was cut after
- * `events` was read, decides once more from the new log and records the
- * assertions that changed. `decide` must return them in the same order each time.
+ * `events` was read, decides once more from `events` plus the marker, so that
+ * nothing stored in between changes a result, and records the assertions that
+ * changed. `decide` must return them in the same order each time.
  */
 export async function recordDecision<D extends { assertions: Assertion[] }>(
   root: string,
@@ -126,11 +127,11 @@ export async function recordDecision<D extends { assertions: Assertion[] }>(
   if (first.assertions.length === 0 || findTruncation(events) !== null) {
     return first;
   }
-  const later = readEvents(state.evidenceDir);
-  if (findTruncation(later) === null) {
+  const marker = readEvents(state.evidenceDir).find((event) => event.type === "evidence_truncated");
+  if (marker === undefined) {
     return first;
   }
-  const second = decide(later);
+  const second = decide([...events, marker]);
   for (const [index, assertion] of second.assertions.entries()) {
     const before = first.assertions[index];
     if (before?.passed !== assertion.passed || before.detail !== assertion.detail) {

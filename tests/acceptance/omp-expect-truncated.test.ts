@@ -22,10 +22,10 @@ const basic = JSON.parse(readFileSync(BASIC_SCENARIO_PATH, "utf8")) as { respons
 
 const MAX_LOG_BYTES = 20000;
 
-function call(toolCallId: string, command: string, isError: boolean) {
+function call(toolCallId: string, command: string, isError: boolean, toolName = "bash") {
   return [
-    { type: "tool_execution_start", toolCallId, toolName: "bash", args: { command } },
-    { type: "tool_execution_end", toolCallId, toolName: "bash", result: null, isError },
+    { type: "tool_execution_start", toolCallId, toolName, args: { command } },
+    { type: "tool_execution_end", toolCallId, toolName, result: null, isError },
   ];
 }
 
@@ -130,6 +130,7 @@ async function start(
     socket,
     tools: (...args: string[]) => cli("omp", "tools", "--run", runId, ...args),
     subagents: (...args: string[]) => cli("omp", "subagents", "--run", runId, ...args),
+    stop: () => cli("omp", "stop", "--run", runId),
     events,
     truncated: marker === undefined ? undefined : { seq: marker.seq as number, maxLogBytes },
     note: `; evidence log truncated at seq ${String(marker?.seq)}`,
@@ -266,12 +267,14 @@ test("Story 7 and 8: a complete log carries no evidenceTruncated, and the help s
   }
 });
 
-/** A response that makes the log pass its limit before the host answers. */
-function cutting(data: Json | null) {
+/** A response that stores `stored`, then makes the log pass its limit before the host answers. */
+function cutting(data: Json | null, stored: Json[] = []) {
   return {
     success: true,
     data,
-    before: [{ frame: { type: "tool_execution_update", text: "x".repeat(MAX_LOG_BYTES) } }],
+    before: [...stored, { type: "tool_execution_update", text: "x".repeat(MAX_LOG_BYTES) }].map(
+      (frame) => ({ frame }),
+    ),
   };
 }
 
@@ -351,4 +354,19 @@ test("Story 8: a cut while the assertion is recorded fails --expect-none-running
   await cutOnRecord(t, run);
 
   assertFailedOnCut(run, await run.subagents("--expect-none-running"));
+});
+
+test("Story 7: a matching call stored before the cut does not pass a recorded --expect-called failure", async (t) => {
+  const run = await start(t, smallFrames, MAX_LOG_BYTES, {
+    flood: cutting(null, call("call-write", "late", false, "write")),
+  });
+  assert.equal(run.truncated, undefined);
+  await cutOnRecord(t, run);
+
+  assertFailedOnCut(run, await run.tools("--expect-called", "write"));
+  await run.stop();
+  const summary = JSON.parse(
+    readFileSync(join(run.runDir, "evidence", "summary.json"), "utf8"),
+  ) as Json;
+  assert.equal(summary.passed, false);
 });
