@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { once } from "node:events";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { hostRequest, type HostRequest } from "../../src/drivers/omp/host-client.ts";
 import {
   BASIC_SCENARIO_PATH,
   killRecorded,
@@ -53,7 +56,12 @@ function truncatingFrames(workerDone: boolean): Json[] {
   ];
 }
 
-async function start(t: TestContext, frames: Json[], maxLogBytes: number) {
+async function start(
+  t: TestContext,
+  frames: Json[],
+  maxLogBytes: number,
+  responses: Json = {},
+) {
   const testEnv = ompEnv();
   t.after(() => killRecorded(testEnv.home));
   const cwd = makeTempGitRepo(join(dirname(testEnv.home), "caller"));
@@ -66,7 +74,11 @@ async function start(t: TestContext, frames: Json[], maxLogBytes: number) {
     env: testEnv.env,
     scenario: {
       ...basic,
-      responses: { ...basic.responses, prompt: { success: true, data: null } },
+      responses: {
+        ...basic.responses,
+        prompt: { success: true, data: null },
+        ...responses,
+      },
       onPrompt: [
         [
           ...frames.map((frame) => ({ frame })),
@@ -85,7 +97,11 @@ async function start(t: TestContext, frames: Json[], maxLogBytes: number) {
     },
   });
   assert.equal(launched.result.code, 0, launched.result.stdout + launched.result.stderr);
-  const { runId, runDir } = launched.body.data as { runId: string; runDir: string };
+  const { runId, runDir, socket } = launched.body.data as {
+    runId: string;
+    runDir: string;
+    socket: string;
+  };
 
   const cli = async (...args: string[]) => {
     const result = await spawnCli(args, { cwd, env: testEnv.env });
@@ -110,6 +126,8 @@ async function start(t: TestContext, frames: Json[], maxLogBytes: number) {
   const marker = events().find((event) => event.type === "evidence_truncated");
 
   return {
+    runDir,
+    socket,
     tools: (...args: string[]) => cli("omp", "tools", "--run", runId, ...args),
     subagents: (...args: string[]) => cli("omp", "subagents", "--run", runId, ...args),
     events,
@@ -246,4 +264,91 @@ test("Story 7 and 8: a complete log carries no evidenceTruncated, and the help s
     const description = options.find((option) => option.name === flag)?.description ?? "";
     assert.match(description, /fails on a truncated log/);
   }
+});
+
+/** A response that makes the log pass its limit before the host answers. */
+function cutting(data: Json | null) {
+  return {
+    success: true,
+    data,
+    before: [{ frame: { type: "tool_execution_update", text: "x".repeat(MAX_LOG_BYTES) } }],
+  };
+}
+
+const smallFrames: Json[] = [
+  ...call("call-ok", "ls", false),
+  lifecycle("worker-1", "worker", "completed"),
+];
+
+type Run = Awaited<ReturnType<typeof start>>;
+
+/** Puts a relay in front of the run host that cuts the log before the first assertion is recorded. */
+async function cutOnRecord(t: TestContext, run: Run) {
+  let cut = false;
+  const server = createServer((client) => {
+    let line = "";
+    client.setEncoding("utf8");
+    client.on("data", async (chunk: string) => {
+      line += chunk;
+      if (!line.endsWith("\n")) {
+        return;
+      }
+      const request = JSON.parse(line) as HostRequest;
+      if (!cut && request.op === "record" && request.event.type === "assertion") {
+        cut = true;
+        await hostRequest(run.socket, { op: "rpc", command: { type: "flood" }, timeoutMs: 5000 });
+      }
+      client.end(`${JSON.stringify(await hostRequest(run.socket, request))}\n`);
+    });
+  });
+  const relay = join(run.runDir, "tap.sock");
+  const listening = once(server, "listening");
+  server.listen(relay);
+  await listening;
+  t.after(() => server.close());
+  const statePath = join(run.runDir, "state.json");
+  const state = JSON.parse(readFileSync(statePath, "utf8")) as { omp: Json };
+  state.omp.socket = relay;
+  writeFileSync(statePath, JSON.stringify(state));
+}
+
+function assertFailedOnCut(run: Run, result: Awaited<ReturnType<Run["tools"]>>) {
+  assert.equal(result.code, 1, result.stdout);
+  const marker = run.events().find((event) => event.type === "evidence_truncated");
+  assert.ok(marker, "the log has a marker");
+  const note = `; evidence log truncated at seq ${String(marker.seq)}`;
+  assert.ok(result.message.endsWith(note), result.message);
+  assert.deepEqual(result.context.evidenceTruncated, {
+    seq: marker.seq,
+    maxLogBytes: MAX_LOG_BYTES,
+  });
+  const last = run.events().filter((event) => event.type === "assertion").at(-1);
+  assert.equal(last?.passed, false);
+  assert.ok(result.message.endsWith(`: ${String(last?.detail)}`), result.message);
+  assert.ok(String(last?.detail).endsWith(note), String(last?.detail));
+}
+
+test("Story 8: a cut during the --live request fails --expect-none-running", async (t) => {
+  const run = await start(t, smallFrames, MAX_LOG_BYTES, {
+    get_subagents: cutting({ subagents: [] }),
+  });
+  assert.equal(run.truncated, undefined);
+
+  assertFailedOnCut(run, await run.subagents("--live", "--expect-none-running"));
+});
+
+test("Story 7: a cut while the assertion is recorded fails --expect-no-error", async (t) => {
+  const run = await start(t, smallFrames, MAX_LOG_BYTES, { flood: cutting(null) });
+  assert.equal(run.truncated, undefined);
+  await cutOnRecord(t, run);
+
+  assertFailedOnCut(run, await run.tools("--expect-no-error"));
+});
+
+test("Story 8: a cut while the assertion is recorded fails --expect-none-running", async (t) => {
+  const run = await start(t, smallFrames, MAX_LOG_BYTES, { flood: cutting(null) });
+  assert.equal(run.truncated, undefined);
+  await cutOnRecord(t, run);
+
+  assertFailedOnCut(run, await run.subagents("--expect-none-running"));
 });

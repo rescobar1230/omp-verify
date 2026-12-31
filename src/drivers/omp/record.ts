@@ -4,7 +4,11 @@ import { fileURLToPath } from "node:url";
 import { appendEvent, writeSummary } from "../../core/evidence.ts";
 import { VerifyError } from "../../core/errors.ts";
 import { reduceMessageUpdate } from "../../core/message-update.ts";
-import { summarizeOmpRun, type OmpEvent } from "../../core/omp-summary.ts";
+import {
+  findTruncation,
+  summarizeOmpRun,
+  type OmpEvent,
+} from "../../core/omp-summary.ts";
 import { isValidRunId, readRun, type RunState } from "../../core/run-store.ts";
 import { asRecord } from "../../core/tool-calls.ts";
 import { forEachEvent } from "./event-log.ts";
@@ -84,10 +88,16 @@ export async function recordEvent(
   return appendAndRebuild(state, event);
 }
 
+interface Assertion {
+  name: string;
+  passed: boolean;
+  detail?: string;
+}
+
 export async function recordAssertion(
   root: string,
   state: RunState,
-  assertion: { name: string; passed: boolean; detail?: string },
+  assertion: Assertion,
 ): Promise<void> {
   await recordEvent(root, state, {
     type: "assertion",
@@ -95,6 +105,39 @@ export async function recordAssertion(
     passed: assertion.passed,
     ...(assertion.detail === undefined ? {} : { detail: assertion.detail }),
   });
+}
+
+/**
+ * Decides from `events` and records the assertions. If the log was cut after
+ * `events` was read, decides once more from the new log and records the
+ * assertions that changed. `decide` must return them in the same order each time.
+ */
+export async function recordDecision<D extends { assertions: Assertion[] }>(
+  root: string,
+  state: RunState,
+  events: OmpEvent[],
+  decide: (events: OmpEvent[]) => D,
+): Promise<D> {
+  const first = decide(events);
+  for (const assertion of first.assertions) {
+    await recordAssertion(root, state, assertion);
+  }
+  // The marker is written at most once, so one repeat is enough.
+  if (first.assertions.length === 0 || findTruncation(events) !== null) {
+    return first;
+  }
+  const later = readEvents(state.evidenceDir);
+  if (findTruncation(later) === null) {
+    return first;
+  }
+  const second = decide(later);
+  for (const [index, assertion] of second.assertions.entries()) {
+    const before = first.assertions[index];
+    if (before?.passed !== assertion.passed || before.detail !== assertion.detail) {
+      await recordAssertion(root, state, assertion);
+    }
+  }
+  return second;
 }
 
 export function loadOmpRun(
