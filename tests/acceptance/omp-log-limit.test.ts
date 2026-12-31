@@ -185,9 +185,10 @@ test("Story 5 and 6: a prompt that passes the limit leaves one marker and finish
   // `prompt` was answered before the cut.
   assert.equal(count((event) => event.type === "rpc_in"), 3);
   assert.equal(count((event) => frameType(event) === "response"), 3);
-  // The second prompt's three bulk events used their numbers without being stored.
-  const lastSeq = after.at(-1)!.seq;
-  assert.ok(lastSeq - marker.seq > after.length + 3, `${lastSeq} ${marker.seq} ${after.length}`);
+  // Every dropped event used a number: the first prompt's bulk frames that were
+  // neither stored nor replaced by the marker, then the second prompt's three.
+  const stored = logged.filter(({ event }) => frameType(event) === "tool_execution_update").length;
+  assert.equal(after.at(-1)!.seq - marker.seq - after.length, bulkFrames.length - stored - 1 + 3);
 
   const recorded = await hostRequest(socket, { op: "record", event: { type: "note" } });
   assert.ok(recorded.ok);
@@ -321,9 +322,8 @@ test("Story 5: evidence and omp stop show the cut while the prompt is still wait
     t,
     1,
     scenario({
-      onPrompt: [
-        [...bulkFrames.slice(0, 1), { frame: { type: "probe" } }, { delayMs: 4000 }, ...settled],
-      ],
+      // No settle frames: the prompt stays open until `omp stop`.
+      onPrompt: [[...bulkFrames.slice(0, 1), { frame: { type: "probe" } }]],
     }),
   );
   const waiting = hostRequest(socket, {
@@ -342,7 +342,9 @@ test("Story 5: evidence and omp stop show the cut while the prompt is still wait
       })
     ).ok,
   );
-  assert.ok((await waiting).ok);
+  const waited = await waiting;
+  assert.ok(waited.ok);
+  assert.deepEqual((waited.data as Json).frame, { type: "probe" });
 
   const marker = events().find(({ event }) => event.type === "evidence_truncated")!.event;
   const cut = { seq: marker.seq, maxLogBytes: 1 };
@@ -350,11 +352,6 @@ test("Story 5: evidence and omp stop show the cut while the prompt is still wait
   const live = evidence.data.summary as Json;
   assert.deepEqual(live.evidenceTruncated, cut);
   assert.equal(live.endedAt, null);
-  assert.equal(
-    events().some(({ event }) => frameType(event) === "prompt_result"),
-    false,
-    "the prompt must still be waiting when evidence is read",
-  );
 
   const stop = await cli("omp", "stop", "--run", runId);
   assert.equal(stop.code, 0, JSON.stringify(stop.body));

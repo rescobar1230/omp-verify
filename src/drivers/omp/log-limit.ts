@@ -36,9 +36,18 @@ export function createLogLimit(
     if (bulk && truncated) {
       return "dropped";
     }
-    const line = `${JSON.stringify(event)}\n`;
-    const lineBytes = Buffer.byteLength(line);
-    if (bulk && logBytes + lineBytes > maxLogBytes) {
+    let line: string | null;
+    try {
+      line = `${JSON.stringify(event)}\n`;
+    } catch (error) {
+      // A bulk event too long to be one string is past any limit.
+      if (!bulk || !(error instanceof RangeError) || error.message !== "Invalid string length") {
+        throw error;
+      }
+      line = null;
+    }
+    const lineBytes = line === null ? Infinity : Buffer.byteLength(line);
+    if (line === null || (bulk && logBytes + lineBytes > maxLogBytes)) {
       truncated = true;
       const { at, seq } = event;
       write(
