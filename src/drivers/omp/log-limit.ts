@@ -1,4 +1,3 @@
-import { constants } from "node:buffer";
 import { VerifyError } from "../../core/errors.ts";
 
 export const DEFAULT_MAX_LOG_BYTES = 67108864;
@@ -37,25 +36,17 @@ export function createLogLimit(
     if (bulk && truncated) {
       return "dropped";
     }
-    let line = "";
-    let lineBytes: number;
+    let line: string | null = null;
     try {
       line = `${JSON.stringify(event)}\n`;
-      lineBytes = Buffer.byteLength(line);
     } catch (error) {
-      // A line too long to be one string has more bytes than the longest string
-      // has characters. That proves the cut only when the room left is no larger.
-      if (
-        !bulk ||
-        !(error instanceof RangeError) ||
-        error.message !== "Invalid string length" ||
-        maxLogBytes - logBytes > constants.MAX_STRING_LENGTH
-      ) {
+      if (!bulk || !(error instanceof RangeError) || error.message !== "Invalid string length") {
         throw error;
       }
-      lineBytes = constants.MAX_STRING_LENGTH + 1;
     }
-    if (bulk && logBytes + lineBytes > maxLogBytes) {
+    // No reader could decode a line too long to be one string, so it cuts under any limit.
+    const lineBytes = line === null ? Infinity : Buffer.byteLength(line);
+    if (line === null || (bulk && logBytes + lineBytes > maxLogBytes)) {
       truncated = true;
       const { at, seq } = event;
       write(

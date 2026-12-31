@@ -67,14 +67,12 @@ test("Story 5: after the marker a bulk event that would fit is dropped and other
   assert.equal(written.length, 3);
 });
 
-test("Story 5: a bulk event too long to serialize truncates only a limit it surely passes", () => {
+test("Story 5: a bulk event too long to serialize truncates under any limit", () => {
   // Each NUL takes six characters in JSON, past Node's longest string.
   const huge = { ...event, text: "\0".repeat(90_000_000) };
-  const small = limited(DEFAULT_MAX_LOG_BYTES, 0);
-  assert.equal(small.append(huge, true), "truncated");
-  assert.equal(small.written.length, 1);
-
-  const large = limited(2 ** 30, 0);
-  assert.throws(() => large.append(huge, true), RangeError);
-  assert.deepEqual(large.written, []);
+  for (const maxLogBytes of [DEFAULT_MAX_LOG_BYTES, Number.MAX_SAFE_INTEGER]) {
+    const { append, written } = limited(maxLogBytes, 0);
+    assert.equal(append(huge, true), "truncated");
+    assert.equal(written.length, 1);
+  }
 });
