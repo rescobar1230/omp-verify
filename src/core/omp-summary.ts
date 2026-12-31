@@ -8,6 +8,20 @@ export interface OmpEvent {
   [key: string]: unknown;
 }
 
+export interface EvidenceTruncated {
+  seq: number;
+  maxLogBytes: number;
+}
+
+export function findTruncation(events: OmpEvent[]): EvidenceTruncated | null {
+  const marker = events.find((event) => event.type === "evidence_truncated");
+  return marker !== undefined &&
+    typeof marker.seq === "number" &&
+    typeof marker.maxLogBytes === "number"
+    ? { seq: marker.seq, maxLogBytes: marker.maxLogBytes }
+    : null;
+}
+
 export function summarizeOmpRun(
   state: RunState,
   events: OmpEvent[],
@@ -89,6 +103,7 @@ export function summarizeOmpRun(
       : null;
   const spendEvents = events.filter((event) => event.type === "spend");
   const lastSpend = spendEvents[spendEvents.length - 1];
+  const truncation = findTruncation(events);
   const spendUsd =
     lastSpend !== undefined &&
     typeof lastSpend.spendUsd === "number" &&
@@ -110,5 +125,6 @@ export function summarizeOmpRun(
     ompVersion: state.omp?.version ?? null,
     model,
     spendUsd,
+    ...(truncation === null ? {} : { evidenceTruncated: truncation }),
   };
 }

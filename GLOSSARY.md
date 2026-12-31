@@ -4,6 +4,8 @@
 - **Run**: One isolated verification execution under the run root, owning its scratch directory, state, profile and evidence.
 - **Run id**: The identifier for a run, `ov-<UTC yyyymmddHHMMss>-<6 lowercase hex>`, naming its run directory, omp profile and tmux socket.
 - **Evidence**: The durable artifacts a run writes (event log, summary, pane captures) under its run directory, kept outside repository worktrees.
+- **Bulk evidence**: The events a run stops storing once its log reaches `launch.maxLogBytes`: `malformed_frame`, `ui_presentation` and the `rpc_out` events that are not always stored.
+- **Truncated log**: An event log that holds an `evidence_truncated` marker, so bulk evidence after the marker is missing and its absence proves nothing.
 - **Feature map**: A repo's set of feature files defining how to reach and drive each feature for verification.
 - **Pin**: The driver version named in a repo's verify config; a differing CLI version is refused before a command runs.
 - **Surface**: The product kind a repo ships: omp extension, omp skill, Node CLI, Python CLI.
