@@ -35,4 +35,4 @@ In an omp session with the skill linked into a discovered skills directory, ask 
 - Step 1 spends money, up to `launch.maxCostUsd` plus the request in flight.
 - The driven omp inherits the caller's environment; see Credentials in SKILL.md.
 - The model chooses the tool calls, so step 2 fails when no recorded main-session `read` call has that path (a line selector makes it differ), or no `bash` call has that command text.
-- Step 2 needs only one match per tool and checks the listed arguments only. It does not prove that a matched call completed, ignores subagent calls, and allows extra calls with other arguments. `no error` rejects only a main-session call marked `isError: true`.
+- Step 2 needs only one match per tool and checks the listed arguments only. It does not prove that a matched call completed, ignores subagent calls, and allows extra calls with other arguments. `no error` fails on a main-session call marked `isError: true`, and on any log that holds an `evidence_truncated` event.
