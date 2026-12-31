@@ -1,4 +1,5 @@
 import { VerifyError } from "../../core/errors.ts";
+import { findTruncation, type OmpEvent } from "../../core/omp-summary.ts";
 import { runRoot } from "../../core/run-store.ts";
 import {
   checkSubagentExpectations,
@@ -9,7 +10,7 @@ import {
 import {
   loadOmpRun,
   readEvents,
-  recordAssertion,
+  recordDecision,
 } from "../../drivers/omp/record.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
 import { register } from "../registry.ts";
@@ -51,7 +52,7 @@ register({
       name: "--expect-none-running",
       type: "boolean",
       default: false,
-      description: "Expect no subagent's last status to be started",
+      description: "Expect no subagent's last status to be started; fails on a truncated log",
     },
   ],
   examples: [
@@ -88,7 +89,7 @@ register({
 
     const root = runRoot(ctx.env);
     const state = loadOmpRun(root, runId, ["rpc", "tmux"]);
-    const events = readEvents(state.evidenceDir);
+    let events = readEvents(state.evidenceDir);
     const live = args.options["--live"] === true;
     if (live && state.omp?.lane !== "rpc") {
       throw new VerifyError(
@@ -167,17 +168,29 @@ register({
           ? (frame.data as Record<string, unknown>)
           : null;
       registry = frameData?.subagents ?? null;
+      // The log can grow, and be cut, while the host answers.
+      events = readEvents(state.evidenceDir);
     }
-    const { subagents, progressFrames } = collectSubagents(events);
-    const assertions = checkSubagentExpectations(subagents, expectations);
-    for (const assertion of assertions) {
-      await recordAssertion(root, state, assertion);
-    }
+    const decide = (events: OmpEvent[]) => {
+      const { subagents, progressFrames } = collectSubagents(events);
+      const truncation = findTruncation(events);
+      return {
+        subagents,
+        progressFrames,
+        truncation,
+        assertions: checkSubagentExpectations(subagents, expectations, truncation),
+      };
+    };
+    const { subagents, progressFrames, truncation, assertions } =
+      await recordDecision(root, state, events, decide);
     const data: Record<string, unknown> = {
       runId: state.runId,
       subagents,
       progressFrames,
     };
+    if (truncation !== null) {
+      data.evidenceTruncated = truncation;
+    }
     if (assertions.length > 0) {
       data.assertions = assertions;
     }

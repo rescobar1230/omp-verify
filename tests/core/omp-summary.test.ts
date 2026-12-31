@@ -277,3 +277,19 @@ test("Story 11: summarizeOmpRun takes endedAt from the last cleanup event when o
   assert.equal(summary.endedAt, "2026-01-01T00:00:09.000Z");
   assert.equal(summary.passed, false);
 });
+
+test("Story 5: summarizeOmpRun names the cut of a truncated log and still passes", () => {
+  const events: OmpEvent[] = [
+    {
+      type: "evidence_truncated",
+      at: "2026-01-01T00:00:01.000Z",
+      seq: 7,
+      maxLogBytes: 1000,
+      logBytes: 990,
+    },
+    { type: "omp_exit", at: "2026-01-01T00:00:02.000Z", seq: 8, code: 0, signal: null },
+  ];
+  const summary = summarizeOmpRun(makeState(), events, "0.1.0");
+  assert.deepEqual(summary.evidenceTruncated, { seq: 7, maxLogBytes: 1000 });
+  assert.equal(summary.passed, true);
+});

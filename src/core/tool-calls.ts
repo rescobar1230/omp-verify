@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { OmpEvent } from "./omp-summary.ts";
+import type { EvidenceTruncated, OmpEvent } from "./omp-summary.ts";
 
 export interface ToolCall {
   toolCallId: string;
@@ -273,45 +273,73 @@ function expectationName(expectation: ToolExpectation): string {
     : `tools: called ${expectation.name} with ${JSON.stringify(expectation.args)}`;
 }
 
+export interface ExpectationResult {
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+/** On a truncated log, ends the detail of a failed expectation by naming the cut. */
+export function nameCut(
+  result: ExpectationResult,
+  truncated: EvidenceTruncated | null,
+): ExpectationResult {
+  return result.passed || truncated === null
+    ? result
+    : { ...result, detail: `${result.detail}; evidence log truncated at seq ${truncated.seq}` };
+}
+
 export function checkToolExpectations(
   calls: ToolCall[],
   expectations: ToolExpectation[],
-): { name: string; passed: boolean; detail: string }[] {
-  return expectations.map((expectation) => {
-    const name = expectationName(expectation);
-    if (expectation.kind === "no_error") {
-      const failed = calls.filter((call) => call.isError === true);
-      if (failed.length > 0) {
-        return {
-          name,
-          passed: false,
-          detail: `calls with isError true: ${failed.map((call) => call.toolCallId).join(", ")}`,
-        };
-      }
-      return { name, passed: true, detail: "no call has isError true" };
-    }
-    const named = calls.filter((call) => call.name === expectation.name);
-    if (expectation.args === undefined) {
-      const matched = named[0];
-      if (matched === undefined) {
-        return { name, passed: false, detail: `no call named ${expectation.name}` };
-      }
-      return { name, passed: true, detail: `found call ${matched.toolCallId}` };
-    }
-    if (named.length === 0) {
-      return { name, passed: false, detail: `no call named ${expectation.name}` };
-    }
-    const expectedArgs = expectation.args;
-    const matched = named.find((call) =>
-      inputContains(call.input, expectedArgs),
-    );
-    if (matched === undefined) {
+  truncated: EvidenceTruncated | null = null,
+): ExpectationResult[] {
+  return expectations.map((expectation) =>
+    nameCut(checkToolExpectation(calls, expectation, truncated), truncated),
+  );
+}
+
+function checkToolExpectation(
+  calls: ToolCall[],
+  expectation: ToolExpectation,
+  truncated: EvidenceTruncated | null,
+): ExpectationResult {
+  const name = expectationName(expectation);
+  // A dropped event may have held the missing evidence, so speak only of what is stored.
+  const stored = truncated === null ? "" : "stored ";
+  if (expectation.kind === "no_error") {
+    const failed = calls.filter((call) => call.isError === true);
+    if (failed.length > 0) {
       return {
         name,
         passed: false,
-        detail: `no call named ${expectation.name} matched ${JSON.stringify(expectation.args)}; calls seen: ${named.map(describeCall).join("; ")}`,
+        detail: `calls with isError true: ${failed.map((call) => call.toolCallId).join(", ")}`,
       };
     }
-    return { name, passed: true, detail: `matched call ${matched.toolCallId}` };
-  });
+    // A dropped event may have held a failing call, so absence proves nothing.
+    return { name, passed: truncated === null, detail: `no ${stored}call has isError true` };
+  }
+  const named = calls.filter((call) => call.name === expectation.name);
+  if (expectation.args === undefined) {
+    const matched = named[0];
+    if (matched === undefined) {
+      return { name, passed: false, detail: `no ${stored}call named ${expectation.name}` };
+    }
+    return { name, passed: true, detail: `found call ${matched.toolCallId}` };
+  }
+  if (named.length === 0) {
+    return { name, passed: false, detail: `no ${stored}call named ${expectation.name}` };
+  }
+  const expectedArgs = expectation.args;
+  const matched = named.find((call) =>
+    inputContains(call.input, expectedArgs),
+  );
+  if (matched === undefined) {
+    return {
+      name,
+      passed: false,
+      detail: `no ${stored}call named ${expectation.name} matched ${JSON.stringify(expectation.args)}; calls seen: ${named.map(describeCall).join("; ")}`,
+    };
+  }
+  return { name, passed: true, detail: `matched call ${matched.toolCallId}` };
 }

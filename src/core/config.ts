@@ -23,6 +23,7 @@ export interface RepoConfig {
     thinking?: string;
     maxCostUsd?: number;
     maxTimeSec?: number;
+    maxLogBytes?: number;
   };
   run?: { command: string[] };
   proven?: Proven | null;

@@ -38,3 +38,9 @@ Tests use `node:test` and `node:assert/strict`. Every test sets `OMP_VERIFY_HOME
 
 - Domain vocabulary: `GLOSSARY.md`
 - Architecture decisions: `docs/adr/`
+
+## Rules
+
+| rule | enforcer | first occurrence |
+| --- | --- | --- |
+| A test waits with `waitUntil` from `tests/helpers.ts` for a process exit that the command does not promise. | judgement | 5e515f3 |

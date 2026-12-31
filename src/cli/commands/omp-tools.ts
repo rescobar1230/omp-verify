@@ -1,5 +1,5 @@
 import { VerifyError } from "../../core/errors.ts";
-import type { OmpEvent } from "../../core/omp-summary.ts";
+import { findTruncation, type OmpEvent } from "../../core/omp-summary.ts";
 import { runRoot } from "../../core/run-store.ts";
 import {
   checkToolExpectations,
@@ -9,7 +9,7 @@ import {
 import {
   loadOmpRun,
   readEvents,
-  recordAssertion,
+  recordDecision,
 } from "../../drivers/omp/record.ts";
 import { register } from "../registry.ts";
 
@@ -147,7 +147,7 @@ register({
       name: "--expect-no-error",
       type: "boolean",
       default: false,
-      description: "Expect no listed call to have isError true",
+      description: "Expect no listed call to have isError true; fails on a truncated log",
     },
   ],
   examples: [
@@ -191,22 +191,31 @@ register({
         `omp-verify omp tools --run ${state.runId}`,
       );
     }
-    let calls = collectToolCalls(events);
-    if (!all) {
-      calls =
-        subagent !== null
-          ? calls.filter((call) => call.subagentId === subagent)
-          : calls.filter((call) => call.subagentId === null);
-    }
-    if (prompt !== null) {
-      calls = calls.filter((call) => call.promptId === prompt);
-    }
+    const decide = (events: OmpEvent[]) => {
+      const truncation = findTruncation(events);
+      let calls = collectToolCalls(events);
+      if (!all) {
+        calls =
+          subagent !== null
+            ? calls.filter((call) => call.subagentId === subagent)
+            : calls.filter((call) => call.subagentId === null);
+      }
+      if (prompt !== null) {
+        calls = calls.filter((call) => call.promptId === prompt);
+      }
+      return {
+        calls,
+        assertions: checkToolExpectations(calls, expectations, truncation),
+        evidence: truncation === null ? {} : { evidenceTruncated: truncation },
+      };
+    };
+    const {
+      calls,
+      assertions: results,
+      evidence,
+    } = await recordDecision(root, state, events, decide);
     if (expectations.length === 0) {
-      return { runId: state.runId, calls };
-    }
-    const results = checkToolExpectations(calls, expectations);
-    for (const result of results) {
-      await recordAssertion(root, state, result);
+      return { runId: state.runId, calls, ...evidence };
     }
     const assertions = results.map((result) => ({
       name: result.name,
@@ -219,9 +228,9 @@ register({
         "check_failed",
         `Expectation failed: ${failed.name}: ${failed.detail}`,
         `omp-verify evidence --run ${state.runId}`,
-        { runId: state.runId, calls, assertions },
+        { runId: state.runId, calls, assertions, ...evidence },
       );
     }
-    return { runId: state.runId, calls, assertions };
+    return { runId: state.runId, calls, assertions, ...evidence };
   },
 });

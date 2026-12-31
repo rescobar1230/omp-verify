@@ -4,9 +4,13 @@ import { fileURLToPath } from "node:url";
 import { appendEvent, writeSummary } from "../../core/evidence.ts";
 import { VerifyError } from "../../core/errors.ts";
 import { reduceMessageUpdate } from "../../core/message-update.ts";
-import { summarizeOmpRun, type OmpEvent } from "../../core/omp-summary.ts";
+import {
+  findTruncation,
+  summarizeOmpRun,
+  type OmpEvent,
+} from "../../core/omp-summary.ts";
 import { isValidRunId, readRun, type RunState } from "../../core/run-store.ts";
-import { asRecord } from "../../core/tool-calls.ts";
+import { asRecord, nameCut, type ExpectationResult } from "../../core/tool-calls.ts";
 import { forEachEvent } from "./event-log.ts";
 import { hostRequest } from "./host-client.ts";
 
@@ -84,10 +88,16 @@ export async function recordEvent(
   return appendAndRebuild(state, event);
 }
 
+interface Assertion {
+  name: string;
+  passed: boolean;
+  detail?: string;
+}
+
 export async function recordAssertion(
   root: string,
   state: RunState,
-  assertion: { name: string; passed: boolean; detail?: string },
+  assertion: Assertion,
 ): Promise<void> {
   await recordEvent(root, state, {
     type: "assertion",
@@ -95,6 +105,48 @@ export async function recordAssertion(
     passed: assertion.passed,
     ...(assertion.detail === undefined ? {} : { detail: assertion.detail }),
   });
+}
+
+/**
+ * Decides from `events` and records the assertions. If the log was cut after
+ * `events` was read, decides once more from the new log and records the
+ * assertions that changed. A failed assertion stays failed, because it is
+ * already recorded and so the run's summary has failed: the command must not
+ * report a pass. `decide` must return the assertions in the same order each time.
+ */
+export async function recordDecision<D extends { assertions: ExpectationResult[] }>(
+  root: string,
+  state: RunState,
+  events: OmpEvent[],
+  decide: (events: OmpEvent[]) => D,
+): Promise<D> {
+  const first = decide(events);
+  for (const assertion of first.assertions) {
+    await recordAssertion(root, state, assertion);
+  }
+  // The marker is written at most once, so one repeat is enough.
+  if (first.assertions.length === 0 || findTruncation(events) !== null) {
+    return first;
+  }
+  const later = readEvents(state.evidenceDir);
+  const truncation = findTruncation(later);
+  if (truncation === null) {
+    return first;
+  }
+  const second = decide(later);
+  const assertions: ExpectationResult[] = [];
+  for (const [index, assertion] of second.assertions.entries()) {
+    const before = first.assertions[index]!;
+    const kept =
+      assertion.passed && !before.passed
+        ? nameCut({ ...before, detail: `${before.detail} when first checked` }, truncation)
+        : assertion;
+    if (before.passed !== kept.passed || before.detail !== kept.detail) {
+      await recordAssertion(root, state, kept);
+    }
+    assertions.push(kept);
+  }
+  return { ...second, assertions };
 }
 
 export function loadOmpRun(

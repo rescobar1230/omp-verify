@@ -13,6 +13,7 @@ import {
   type RunState,
 } from "../../core/run-store.ts";
 import { resolveCaps } from "../../drivers/omp/caps.ts";
+import { resolveMaxLogBytes } from "../../drivers/omp/log-limit.ts";
 import { extensionStatus, resolveExtensions } from "../../drivers/omp/extensions.ts";
 import { resolveSkills, copySkills, type SkillCopy, type SkillSpec } from "../../drivers/omp/skills.ts";
 import { hostRequest } from "../../drivers/omp/host-client.ts";
@@ -300,6 +301,12 @@ async function launchTmuxLane(
           maxTimeSec: ctx.config.launch?.maxTimeSec,
           path: ctx.configPath,
         }
+      : null,
+  );
+  // No run host stores frames on this lane; the value is only validated.
+  resolveMaxLogBytes(
+    ctx.config !== null && ctx.configPath !== null
+      ? { maxLogBytes: ctx.config.launch?.maxLogBytes, path: ctx.configPath }
       : null,
   );
   const ompBinOption =
@@ -601,6 +608,11 @@ register({
           }
         : null,
     );
+    const maxLogBytes = resolveMaxLogBytes(
+      ctx.config !== null && ctx.configPath !== null
+        ? { maxLogBytes: ctx.config.launch?.maxLogBytes, path: ctx.configPath }
+        : null,
+    );
     const ompBinOption =
       typeof args.options["--omp-bin"] === "string" ? args.options["--omp-bin"] : null;
     const ompBin = resolveOmpBin(ompBinOption, ctx.env);
@@ -644,6 +656,7 @@ register({
       ompBin,
       args: ompArguments,
       caps,
+      maxLogBytes,
     });
     const hostChild = spawn(
       process.execPath,
@@ -867,6 +880,7 @@ register({
                 extensions: status.extensions,
                 skills: skillCopies,
                 caps,
+                maxLogBytes,
                 model,
               };
               const withOmp = updateRunState(root, runId, (current) => ({
@@ -938,6 +952,7 @@ register({
                 unexpected: status.unexpected,
                 skills: skillCopies,
                 caps,
+                maxLogBytes,
                 model,
               };
             }

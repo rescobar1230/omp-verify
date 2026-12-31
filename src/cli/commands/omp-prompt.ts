@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { VerifyError } from "../../core/errors.ts";
-import type { OmpEvent } from "../../core/omp-summary.ts";
+import { findTruncation, type OmpEvent } from "../../core/omp-summary.ts";
 import { runRoot, type RunState } from "../../core/run-store.ts";
 import {
   DEFAULT_MAX_COST_USD,
@@ -105,11 +105,19 @@ function extractMessageText(message: Record<string, unknown>): string | null {
   return texts.length === 0 ? null : texts.join("");
 }
 
+/**
+ * The final assistant text stored between the prompt and its prompt_result, or
+ * null when the log was cut before that result, because the text may be missing.
+ */
 function extractFinalText(
   events: OmpEvent[],
   fromSeq: number,
   resultSeq: number,
 ): string | null {
+  const truncation = findTruncation(events);
+  if (truncation !== null && truncation.seq < resultSeq) {
+    return null;
+  }
   let lastTerminalAgentEnd: Record<string, unknown> | null = null;
   let lastMessageEndText: string | null = null;
   for (const event of events) {
@@ -374,6 +382,15 @@ function findCommandSeq(events: OmpEvent[], promptId: string): number | null {
   return null;
 }
 
+/** Adds `evidenceTruncated` to the data when `events` hold the marker; true if so. */
+function reportTruncation(data: Record<string, unknown>, events: OmpEvent[]): boolean {
+  const truncation = findTruncation(events);
+  if (truncation !== null) {
+    data.evidenceTruncated = truncation;
+  }
+  return truncation !== null;
+}
+
 function findPromptCommandStartMs(
   events: OmpEvent[],
   promptId: string,
@@ -466,7 +483,7 @@ async function waitForFrame(
 register({
   path: ["omp", "prompt"],
   summary:
-    "Send one prompt and wait until its prompt_result is followed by session_settled, or the response reports agentInvoked: false for a local command.",
+    "Send one prompt and wait until its prompt_result is followed by session_settled, or the response reports agentInvoked: false for a local command. malformedFrames counts stored events, so on a truncated log it is a lower bound.",
   acceptsPositionals: true,
   options: [
     {
@@ -716,11 +733,12 @@ register({
           sessionSettled: false,
           exitCode: 1,
         });
+        const eventsAfter = readEvents(state.evidenceDir);
+        const truncated = reportTruncation(data, eventsAfter);
         if (isCostCap(result)) {
           const maxCostUsd = state.omp?.caps?.maxCostUsd ?? DEFAULT_MAX_COST_USD;
           throw costCapError(maxCostUsd, data);
         }
-        const eventsAfter = readEvents(state.evidenceDir);
         if (hasTimeCapHit(eventsAfter)) {
           const maxTimeSec = state.omp?.caps?.maxTimeSec ?? DEFAULT_MAX_TIME_SEC;
           throw timeCapError(maxTimeSec, data);
@@ -730,7 +748,7 @@ register({
         const signal = exit.signal === null ? "" : ` (signal ${exit.signal})`;
         throw new VerifyError(
           "check_failed",
-          `omp exited with code ${exitCode}${signal} before the prompt finished; last frame: ${lastFrame ?? "none"}`,
+          `omp exited with code ${exitCode}${signal} before the prompt finished; last ${truncated ? "stored " : ""}frame: ${lastFrame ?? "none"}`,
           `omp-verify evidence --run ${runId}`,
           data,
         );
@@ -793,11 +811,13 @@ register({
         exitCode: 1,
         timedOut: true,
       });
+      // Read after the abort, so the data reports a cut made at any point before it.
+      const eventsAfterAbort = readEvents(state.evidenceDir);
+      reportTruncation(data, eventsAfterAbort);
       const uiError = unansweredUiError(metrics, data);
       if (uiError !== null) {
         throw uiError;
       }
-      const eventsAfterAbort = readEvents(state.evidenceDir);
       if (isCostCap(result)) {
         const maxCostUsd = state.omp?.caps?.maxCostUsd ?? DEFAULT_MAX_COST_USD;
         throw costCapError(maxCostUsd, data);
@@ -855,6 +875,8 @@ register({
       sessionSettled,
       exitCode,
     });
+    // Read after the record, so the data reports a cut made while it was awaited.
+    reportTruncation(data, readEvents(state.evidenceDir));
     const uiError = unansweredUiError(metrics, data);
     if (uiError !== null) {
       throw uiError;
