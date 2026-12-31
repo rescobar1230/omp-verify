@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendEvent, writeSummary, type Summary } from "../../core/evidence.ts";
 import { VerifyError } from "../../core/errors.ts";
 import { summarizeOmpRun } from "../../core/omp-summary.ts";
+import { reduceMessageUpdate } from "../../core/message-update.ts";
 import { readRun, type RunState } from "../../core/run-store.ts";
 import { FrameDecoder } from "./frame-decoder.ts";
 import { BACKSTOP_GRACE_SEC, capHit, nextBackstopDelayMs, type Caps } from "./caps.ts";
@@ -392,7 +393,12 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
   }
 
   function handleFrame(frame: Record<string, unknown>): void {
-    const frameSeq = logEvent("rpc_out", { frame });
+    // The log keeps the reduced frame; live waiters and pending requests get the full one.
+    const stored = reduceMessageUpdate(frame);
+    const frameSeq = logEvent(
+      "rpc_out",
+      stored === frame ? { frame } : { frame: stored, reduced: true },
+    );
     evaluateFrameWaiters(frameSeq, frame);
     if (frame.type === "response" && typeof frame.id === "string") {
       const entry = pendingRpc.get(frame.id);
