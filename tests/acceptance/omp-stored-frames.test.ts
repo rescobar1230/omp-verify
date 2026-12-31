@@ -53,7 +53,7 @@ const bareUpdate: Frame = {
 };
 const messageEnd: Frame = { type: "message_end", id: "end", message: wholeMessage };
 
-/** Launches a fake omp that emits the frames above, shortly after `get_state`. */
+/** Launches a fake omp that emits the frames above when it answers `get_state`. */
 async function launchEmitter(t: TestContext) {
   const testEnv = ompEnv();
   t.after(() => killRecorded(testEnv.home));
@@ -65,9 +65,7 @@ async function launchEmitter(t: TestContext) {
   scenario.responses.get_state = {
     success: true,
     data: null,
-    // The delay lets a waiter sent before `get_state` register first.
     then: [
-      { delayMs: 500 },
       { frame: update },
       { frame: subagentUpdate },
       { frame: bareUpdate },
@@ -90,6 +88,10 @@ async function launchEmitter(t: TestContext) {
     return response.data as { seq: number; frame: Frame };
   };
   const emit = async () => {
+    // The host sends no "registered" reply. A `status` round trip started after
+    // the waiters lets it read their requests before the frames exist.
+    const status = await hostRequest(data.socket, { op: "status" });
+    assert.ok(status.ok);
     const response = await hostRequest(data.socket, {
       op: "rpc",
       command: { type: "get_state" },
