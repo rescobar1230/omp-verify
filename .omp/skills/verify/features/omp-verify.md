@@ -10,7 +10,7 @@ The `omp-verify` CLI, run from this checkout through the `bin/omp-verify` launch
 
 ## How to get to it (user POV)
 
-Run `bin/omp-verify <command>` from a checkout with its dependencies installed, or `omp-verify <command>` once the package is installed. Every command prints one JSON object on stdout.
+Run `bin/omp-verify <command>` from a checkout with its dependencies installed, or `omp-verify <command>` when a symlink to that launcher is on `PATH`. Every command prints one JSON object on stdout.
 
 ## Driving it with omp-verify
 
@@ -30,6 +30,7 @@ Run `bin/omp-verify <command>` from a checkout with its dependencies installed, 
 ## Gotchas
 
 - Without `npm ci`, the launcher cannot load `tsx` and every step fails.
+- Known defect: a packed install without dev dependencies fails on every command, because the launcher loads `tsx`, which `package.json` lists only under `devDependencies`. Use a checkout.
 - With a Node binary outside `engines`, the steps are unsupported; set `OMP_VERIFY_NODE`.
 - `cli run` starts the command in a scratch directory, so relative paths resolve from there, not from the checkout. This covers a relative `OMP_VERIFY_NODE` path, and a relative `PATH` entry used to find the `OMP_VERIFY_NODE` name or the fallback `node`. Use an absolute path, or a name on an absolute `PATH` entry.
 - A `node` that is a version-manager shim can fail under the scratch `HOME` and scrubbed environment; point `OMP_VERIFY_NODE` at the real binary.
