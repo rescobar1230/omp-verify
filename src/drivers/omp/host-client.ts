@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { basename, dirname, join } from "node:path";
 import type { ErrorCode } from "../../core/errors.ts";
+import { forEachEvent } from "./event-log.ts";
 import type { UiAnswerEntry } from "./ui-answers.ts";
 
 export type HostRequest =
@@ -18,48 +18,28 @@ export type HostResponse =
 
 function exitedRunError(socketPath: string): HostResponse | null {
   const runDir = dirname(socketPath);
-  const eventsPath = join(runDir, "evidence", "events.jsonl");
-  if (!existsSync(eventsPath)) {
-    return null;
-  }
-  let text: string;
+  let exit: { code: number | null; signal: string | null } | null = null;
   try {
-    text = readFileSync(eventsPath, "utf8");
+    forEachEvent(join(runDir, "evidence", "events.jsonl"), (event) => {
+      if (event.type === "omp_exit") {
+        const code = typeof event.code === "number" ? event.code : null;
+        const signal = typeof event.signal === "string" ? event.signal : null;
+        exit = { code, signal };
+      }
+    });
   } catch {
     return null;
   }
-  let exit: { code: number | null; signal: string | null } | null = null;
-  for (const line of text.split("\n")) {
-    if (line.length === 0) {
-      continue;
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      !Array.isArray(parsed) &&
-      "type" in parsed &&
-      parsed.type === "omp_exit"
-    ) {
-      const code = "code" in parsed && typeof parsed.code === "number" ? parsed.code : null;
-      const signal =
-        "signal" in parsed && typeof parsed.signal === "string" ? parsed.signal : null;
-      exit = { code, signal };
-    }
-  }
-  if (exit === null) {
+  // TypeScript does not see the assignment made in the callback.
+  const last = exit as { code: number | null; signal: string | null } | null;
+  if (last === null) {
     return null;
   }
   const runId = basename(runDir);
   return {
     ok: false,
     code: "precondition",
-    message: `omp exited with code ${exit.code ?? "null"}${exit.signal === null ? "" : ` (signal ${exit.signal})`}`,
+    message: `omp exited with code ${last.code ?? "null"}${last.signal === null ? "" : ` (signal ${last.signal})`}`,
     fix: `omp-verify evidence --run ${runId}`,
   };
 }
