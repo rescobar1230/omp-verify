@@ -112,7 +112,7 @@ async function launchEmitter(t: TestContext) {
     }
     assert.fail(`no event with seq ${seq}`);
   };
-  return { waitFrame, emit, logged };
+  return { socket: data.socket, waitFrame, emit, logged };
 }
 
 test("Story 2: events.jsonl stores a message_update without the repeated message", async (t) => {
@@ -152,4 +152,16 @@ test("Story 2: a waiter registered before a message_update gets it whole, a late
   assert.deepEqual(lateUpdate.frame, storedUpdate);
   assert.deepEqual(lateSubagent.frame, logged(lateSubagent.seq).frame);
   assert.deepEqual(lateSubagent.frame, storedSubagentUpdate);
+});
+
+test("Story 2: a waiter answered from the log gets a recorded message_update as stored", async (t) => {
+  const { socket, waitFrame, logged } = await launchEmitter(t);
+  const recorded = await hostRequest(socket, {
+    op: "record",
+    event: { type: "rpc_out", frame: update },
+  });
+  assert.ok(recorded.ok);
+
+  const reply = await waitFrame({ type: "message_update", id: "top" });
+  assert.deepEqual(reply.frame, logged(reply.seq).frame);
 });

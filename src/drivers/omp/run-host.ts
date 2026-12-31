@@ -13,6 +13,7 @@ import { BACKSTOP_GRACE_SEC, capHit, nextBackstopDelayMs, type Caps } from "./ca
 import type { HostResponse } from "./host-client.ts";
 import { ompEnv } from "./isolation.ts";
 import { readEvents } from "./record.ts";
+import { forEachEvent } from "./event-log.ts";
 import {
   DIALOG_METHODS,
   parseAnswerEntries,
@@ -650,9 +651,11 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
           "afterSeq" in req && typeof req.afterSeq === "number" ? req.afterSeq : 0;
         const timeoutMs =
           "timeoutMs" in req && typeof req.timeoutMs === "number" ? req.timeoutMs : 10000;
-        const events = readEvents(evidenceDir);
-        for (const event of events) {
+        // Raw events, not readEvents: the reply carries the frame as stored.
+        let logged: { seq: number; frame: Record<string, unknown> } | null = null;
+        forEachEvent(join(evidenceDir, "events.jsonl"), (event) => {
           if (
+            logged !== null ||
             typeof event.seq !== "number" ||
             event.seq <= afterSeq ||
             event.type !== "rpc_out" ||
@@ -660,18 +663,21 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
             event.frame === null ||
             Array.isArray(event.frame)
           ) {
-            continue;
+            return;
           }
           const frame: Record<string, unknown> = { ...event.frame };
           if (
             frame.type === match.type &&
             (match.id === undefined || frame.id === match.id)
           ) {
-            return {
-              response: { ok: true, data: { seq: event.seq, frame } },
-              shutdownAfter: false,
-            };
+            logged = { seq: event.seq, frame };
           }
+        });
+        if (logged !== null) {
+          return {
+            response: { ok: true, data: logged },
+            shutdownAfter: false,
+          };
         }
         const { promise, resolve } = Promise.withResolvers<
           { seq: number; frame: Record<string, unknown> } | { timedOut: true }
