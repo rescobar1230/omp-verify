@@ -28,9 +28,10 @@ function parseEvent(line: string): OmpEvent | null {
 }
 
 /**
- * Calls onEvent for each valid event, in file order. A missing file gives none,
- * and a last line without a newline is ignored. The file is read in chunks, so
- * memory is bounded by the longest line, not by the size of the log.
+ * Calls onEvent for each valid event, in file order. A missing file, or a parent
+ * path that is not a directory, gives none, and a last line without a newline is
+ * ignored. The file is read in chunks, so memory is bounded by the longest line,
+ * not by the size of the log.
  */
 export function forEachEvent(
   path: string,
@@ -41,7 +42,8 @@ export function forEachEvent(
   try {
     fd = openSync(path, "r");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") {
       return;
     }
     throw error;

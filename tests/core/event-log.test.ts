@@ -83,6 +83,11 @@ test("Story 1 rule: an empty file and a missing file give no events", () => {
   assert.deepEqual(readEvents(join(dir, "absent")), []);
 });
 
+test("Story 1 rule: an evidence directory that is a regular file gives no events", () => {
+  const { path } = logWith("");
+  assert.deepEqual(readEvents(path), []);
+});
+
 test("Story 10: readEvents shrinks message_update frames of an earlier log and marks nothing", () => {
   const stored = {
     type: "message_update",
