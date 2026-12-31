@@ -1,6 +1,6 @@
 # create-verify
 
-The `create-verify` skill generates and proves a repo's verify skill. This journey checks that a driven omp session reads the skill from this checkout and runs one read-only command the skill names.
+The `create-verify` skill generates and proves a repo's verify skill. This journey asks a driven omp session to read the skill and run one read-only command the skill names, then checks that matching tool calls were recorded in the main session.
 
 ## Sub-features
 
@@ -21,7 +21,7 @@ In an omp session with the skill linked into a discovered skills directory, ask 
 - Step 1: Ask the session to read the skill and run its map check help command
   - Command: `omp-verify omp prompt --run <run-id> -- "Call the read tool once with path skill://create-verify and no line selector. Then call the bash tool once with exactly the map check command that step 5 of that file gives with the --help flag. Call no other tool, then reply done."`
   - Result: exit 0 (a turn that ends with a status other than `completed` exits non-zero)
-- Step 2: Assert both calls and that no call reported an error
+- Step 2: Assert a matching recorded call per tool and no call marked as an error
   - Command: `omp-verify omp tools --run <run-id> --expect-called read --expect-args '{"path":"skill://create-verify"}' --expect-called bash --expect-args '{"command":"omp-verify map check --help"}' --expect-no-error`
   - Result: exit 0; assertions `tools: called read with {"path":"skill://create-verify"}`, `tools: called bash with {"command":"omp-verify map check --help"}` and `tools: no error` passed
 
@@ -32,5 +32,5 @@ In an omp session with the skill linked into a discovered skills directory, ask 
 - The session's `omp-verify` is the one on `PATH`, not this checkout's launcher.
 - Step 1 spends money, up to `launch.maxCostUsd` plus the request in flight.
 - The driven omp inherits the caller's environment; see Credentials in SKILL.md.
-- The model chooses the tool calls, so step 2 fails if the path (a line selector included) or the command text differs.
-- Step 2 matches the listed arguments only, and `no error` rejects only a call marked as an error.
+- The model chooses the tool calls, so step 2 fails when no recorded main-session `read` call has that path (a line selector makes it differ), or no `bash` call has that command text.
+- Step 2 needs only one match per tool and checks the listed arguments only. It does not prove that a matched call completed, ignores subagent calls, and allows extra calls with other arguments. `no error` rejects only a main-session call marked `isError: true`.
