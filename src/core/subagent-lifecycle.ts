@@ -1,5 +1,6 @@
 import { VerifyError } from "./errors.ts";
-import type { OmpEvent } from "./omp-summary.ts";
+import type { EvidenceTruncated, OmpEvent } from "./omp-summary.ts";
+import { nameCut, type ExpectationResult } from "./tool-calls.ts";
 
 export interface LifecycleEntry {
   status: string;
@@ -294,56 +295,66 @@ function firstSeqForStatus(
 export function checkSubagentExpectations(
   subagents: SubagentRecord[],
   exps: SubagentExpectation[],
-): { name: string; passed: boolean; detail: string }[] {
-  return exps.map((expectation) => {
-    if (expectation.kind === "status") {
-      const matched = matchSubagents(subagents, expectation.target);
-      const passed = matched.some((subagent) =>
-        subagent.lifecycle.some((entry) => entry.status === expectation.status),
-      );
-      return {
-        name: `subagents: ${expectation.target}=${expectation.status}`,
-        passed,
-        detail: targetDetail(matched, expectation.target),
-      };
-    }
-    if (expectation.kind === "none_running") {
-      const running = subagents.filter((subagent) => subagent.status === "started");
-      if (running.length === 0) {
-        return {
-          name: "subagents: none running",
-          passed: true,
-          detail: "no subagent is running",
-        };
-      }
+  truncated: EvidenceTruncated | null = null,
+): ExpectationResult[] {
+  return exps.map((expectation) =>
+    nameCut(checkSubagentExpectation(subagents, expectation, truncated), truncated),
+  );
+}
+
+function checkSubagentExpectation(
+  subagents: SubagentRecord[],
+  expectation: SubagentExpectation,
+  truncated: EvidenceTruncated | null,
+): ExpectationResult {
+  if (expectation.kind === "status") {
+    const matched = matchSubagents(subagents, expectation.target);
+    const passed = matched.some((subagent) =>
+      subagent.lifecycle.some((entry) => entry.status === expectation.status),
+    );
+    return {
+      name: `subagents: ${expectation.target}=${expectation.status}`,
+      passed,
+      detail: targetDetail(matched, expectation.target),
+    };
+  }
+  if (expectation.kind === "none_running") {
+    const running = subagents.filter((subagent) => subagent.status === "started");
+    if (running.length === 0) {
+      // A dropped event may have started a subagent, so absence proves nothing.
       return {
         name: "subagents: none running",
-        passed: false,
-        detail: running.map(describeLifecycle).join("; "),
+        passed: truncated === null,
+        detail: "no subagent is running",
       };
     }
-    const details: string[] = [];
-    const seqs: Array<number | null> = [];
-    for (const step of expectation.steps) {
-      const matched = matchSubagents(subagents, step.target);
-      details.push(targetDetail(matched, step.target));
-      seqs.push(firstSeqForStatus(matched, step.status));
-    }
-    let passed = seqs.every((seq) => seq !== null);
-    if (passed) {
-      for (let index = 1; index < seqs.length; index += 1) {
-        if ((seqs[index] as number) <= (seqs[index - 1] as number)) {
-          passed = false;
-          break;
-        }
+    return {
+      name: "subagents: none running",
+      passed: false,
+      detail: running.map(describeLifecycle).join("; "),
+    };
+  }
+  const details: string[] = [];
+  const seqs: Array<number | null> = [];
+  for (const step of expectation.steps) {
+    const matched = matchSubagents(subagents, step.target);
+    details.push(targetDetail(matched, step.target));
+    seqs.push(firstSeqForStatus(matched, step.status));
+  }
+  let passed = seqs.every((seq) => seq !== null);
+  if (passed) {
+    for (let index = 1; index < seqs.length; index += 1) {
+      if ((seqs[index] as number) <= (seqs[index - 1] as number)) {
+        passed = false;
+        break;
       }
     }
-    return {
-      name: `subagents: order ${expectation.steps
-        .map((step) => `${step.target}:${step.status}`)
-        .join(",")}`,
-      passed,
-      detail: details.join("; "),
-    };
-  });
+  }
+  return {
+    name: `subagents: order ${expectation.steps
+      .map((step) => `${step.target}:${step.status}`)
+      .join(",")}`,
+    passed,
+    detail: details.join("; "),
+  };
 }

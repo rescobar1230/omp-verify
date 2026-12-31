@@ -1,4 +1,5 @@
 import { VerifyError } from "../../core/errors.ts";
+import { findTruncation } from "../../core/omp-summary.ts";
 import { runRoot } from "../../core/run-store.ts";
 import {
   checkSubagentExpectations,
@@ -51,7 +52,7 @@ register({
       name: "--expect-none-running",
       type: "boolean",
       default: false,
-      description: "Expect no subagent's last status to be started",
+      description: "Expect no subagent's last status to be started; fails on a truncated log",
     },
   ],
   examples: [
@@ -169,7 +170,8 @@ register({
       registry = frameData?.subagents ?? null;
     }
     const { subagents, progressFrames } = collectSubagents(events);
-    const assertions = checkSubagentExpectations(subagents, expectations);
+    const truncation = findTruncation(events);
+    const assertions = checkSubagentExpectations(subagents, expectations, truncation);
     for (const assertion of assertions) {
       await recordAssertion(root, state, assertion);
     }
@@ -178,6 +180,9 @@ register({
       subagents,
       progressFrames,
     };
+    if (truncation !== null) {
+      data.evidenceTruncated = truncation;
+    }
     if (assertions.length > 0) {
       data.assertions = assertions;
     }

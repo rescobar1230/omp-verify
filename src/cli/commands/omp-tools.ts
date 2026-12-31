@@ -1,5 +1,5 @@
 import { VerifyError } from "../../core/errors.ts";
-import type { OmpEvent } from "../../core/omp-summary.ts";
+import { findTruncation, type OmpEvent } from "../../core/omp-summary.ts";
 import { runRoot } from "../../core/run-store.ts";
 import {
   checkToolExpectations,
@@ -147,7 +147,7 @@ register({
       name: "--expect-no-error",
       type: "boolean",
       default: false,
-      description: "Expect no listed call to have isError true",
+      description: "Expect no listed call to have isError true; fails on a truncated log",
     },
   ],
   examples: [
@@ -191,6 +191,8 @@ register({
         `omp-verify omp tools --run ${state.runId}`,
       );
     }
+    const truncation = findTruncation(events);
+    const evidence = truncation === null ? {} : { evidenceTruncated: truncation };
     let calls = collectToolCalls(events);
     if (!all) {
       calls =
@@ -202,9 +204,9 @@ register({
       calls = calls.filter((call) => call.promptId === prompt);
     }
     if (expectations.length === 0) {
-      return { runId: state.runId, calls };
+      return { runId: state.runId, calls, ...evidence };
     }
-    const results = checkToolExpectations(calls, expectations);
+    const results = checkToolExpectations(calls, expectations, truncation);
     for (const result of results) {
       await recordAssertion(root, state, result);
     }
@@ -219,9 +221,9 @@ register({
         "check_failed",
         `Expectation failed: ${failed.name}: ${failed.detail}`,
         `omp-verify evidence --run ${state.runId}`,
-        { runId: state.runId, calls, assertions },
+        { runId: state.runId, calls, assertions, ...evidence },
       );
     }
-    return { runId: state.runId, calls, assertions };
+    return { runId: state.runId, calls, assertions, ...evidence };
   },
 });
