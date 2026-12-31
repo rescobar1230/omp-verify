@@ -222,7 +222,7 @@ test("Story 8: on a truncated log --expect and --expect-order decide from the st
   }
 });
 
-test("Story 7 and 8: without a marker evidenceTruncated is absent", async (t) => {
+test("Story 7 and 8: a complete log carries no evidenceTruncated, and the help says which expectations fail on a truncated one", async (t) => {
   const run = await start(t, truncatingFrames(true), 67108864);
   assert.equal(run.truncated, undefined);
 
@@ -238,10 +238,6 @@ test("Story 7 and 8: without a marker evidenceTruncated is absent", async (t) =>
     assert.equal("evidenceTruncated" in result.context, false);
     assert.equal(result.message.includes("truncated"), false);
   }
-});
-
-test("Story 7 and 8: the help of the absence expectations says they fail on a truncated log", async (t) => {
-  const run = await start(t, [], 67108864);
   for (const [help, flag] of [
     [await run.tools("--help"), "--expect-no-error"],
     [await run.subagents("--help"), "--expect-none-running"],
