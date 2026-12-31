@@ -30,7 +30,7 @@ In an omp session with the skill linked into a discovered skills directory, ask 
 - The skill's other steps are not run: they write `.omp/skills/verify/` in a target repo, and `proof run` launches a further omp. No command here asserts that behaviour.
 - The launch fails when omp does not list `launch.model`; the prompt needs `DEEPSEEK_API_KEY` and network access.
 - `omp launch` refuses a control socket path (`<OMP_VERIFY_HOME>/runs/<run-id>/host.sock`) over 107 bytes, and `doctor` does not check this. Set `OMP_VERIFY_HOME` to a shorter directory outside the checkout.
-- Process checks read Linux `/proc/<pid>/stat`. Without it, `doctor --run` reports the host and omp as not alive, and `cleanup` refuses the omp run.
+- Linux `/proc/<pid>/stat` must be readable from launch until `cleanup` ends. While it is not, `doctor --run` reports the host and omp as not alive. If unreadable at launch, the launch still succeeds, but `cleanup` refuses the omp run. If unreadable only later, `cleanup` skips each process as `gone`, sends it no signal and still removes the scratch directory. Stop any still running by the `pid` in `data.skipped`; a second `cleanup` does nothing.
 - The session's `omp-verify` is the one on `PATH`, not this checkout's launcher.
 - Step 1 spends money, up to `launch.maxCostUsd` plus the request in flight.
 - The driven omp inherits the caller's environment; see Credentials in SKILL.md.
