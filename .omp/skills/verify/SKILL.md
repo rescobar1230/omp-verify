@@ -10,11 +10,12 @@ Run every command from the repo root. The skill is proven when `proven` in `conf
 ## Prerequisites
 
 ```sh
-npm ci
+npm ci --include=dev
 omp-verify doctor
 omp-verify version
 ```
 
+- Keep `--include=dev`: plain `npm ci` can exit 0 and omit dev dependencies, for example with `NODE_ENV=production`.
 - The `omp-verify` on `PATH` drives the runs; its version must equal `driver.version` in `config.json`.
 - Node must satisfy `engines` in `package.json`; `OMP_VERIFY_NODE` names a matching binary when the default `node` does not.
 - `launch.model` is a DeepSeek model, so `DEEPSEEK_API_KEY` must be set.
@@ -55,9 +56,15 @@ omp-verify evidence --run <run-id>
 
 ## Cleanup
 
+`<run-id>` names only the latest run. Keep every run id a manual drive creates, and run `cleanup` on each. `cleanup` works on omp and `cli` runs.
+
+For omp runs only, stop omp first:
+
 ```sh
 omp-verify omp stop --run <run-id>
 ```
+
+Then, for every run:
 
 ```sh
 omp-verify cleanup --run <run-id>
