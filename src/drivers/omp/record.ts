@@ -1,10 +1,13 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appendEvent, writeSummary } from "../../core/evidence.ts";
 import { VerifyError } from "../../core/errors.ts";
+import { reduceMessageUpdate } from "../../core/message-update.ts";
 import { summarizeOmpRun, type OmpEvent } from "../../core/omp-summary.ts";
 import { isValidRunId, readRun, type RunState } from "../../core/run-store.ts";
+import { asRecord } from "../../core/tool-calls.ts";
+import { forEachEvent } from "./event-log.ts";
 import { hostRequest } from "./host-client.ts";
 
 function driverVersion(): string {
@@ -22,39 +25,15 @@ function driverVersion(): string {
 }
 
 export function readEvents(evidenceDir: string): OmpEvent[] {
-  const path = join(evidenceDir, "events.jsonl");
-  if (!existsSync(path)) {
-    return [];
-  }
-  const text = readFileSync(path, "utf8");
-  if (text.length === 0) {
-    return [];
-  }
-  const lines = text.split("\n");
-  lines.pop();
   const events: OmpEvent[] = [];
-  for (const line of lines) {
-    if (line.length === 0) {
-      continue;
+  forEachEvent(join(evidenceDir, "events.jsonl"), (event) => {
+    const frame = event.type === "rpc_out" ? asRecord(event.frame) : null;
+    if (frame !== null) {
+      // The event was just parsed for this call, so it is safe to change in place.
+      event.frame = reduceMessageUpdate(frame);
     }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      !Array.isArray(parsed) &&
-      "type" in parsed &&
-      typeof parsed.type === "string" &&
-      "at" in parsed &&
-      typeof parsed.at === "string"
-    ) {
-      events.push(parsed as OmpEvent);
-    }
-  }
+    events.push(event);
+  });
   return events;
 }
 
