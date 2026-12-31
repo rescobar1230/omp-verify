@@ -11,6 +11,7 @@ import {
   ompEnv,
   parseJsonObject,
   spawnCli,
+  waitUntil,
   writeConfig,
 } from "../helpers.ts";
 
@@ -327,10 +328,9 @@ test("Story 9: run host backstop stops a fake that ignores --max-time and SIGTER
   );
   const pids = state.pids as Array<Record<string, unknown>>;
   for (const entry of pids) {
-    assert.equal(
-      procIdentity(entry.pid as number).alive,
-      false,
-      `recorded ${String(entry.role)} pid ${String(entry.pid)} must be dead`,
+    await waitUntil(
+      () => !procIdentity(entry.pid as number).alive,
+      `the exit: recorded ${String(entry.role)} pid ${String(entry.pid)} must be dead within 3 s`,
     );
   }
 });

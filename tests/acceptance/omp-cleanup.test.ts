@@ -19,6 +19,7 @@ import {
   ompEnv,
   parseJsonObject,
   spawnCli,
+  waitUntil,
   withTempDir,
 } from "../helpers.ts";
 
@@ -39,18 +40,6 @@ function writeState(runDir: string, state: Record<string, unknown>): void {
 
 function pidsOf(runDir: string): RecordedPid[] {
   return readState(runDir).pids as RecordedPid[];
-}
-
-async function waitUntil(condition: () => boolean, label: string): Promise<void> {
-  const deadline = Date.now() + 3000;
-  while (!condition()) {
-    if (Date.now() > deadline) {
-      assert.fail(`timed out waiting for ${label}`);
-    }
-    await new Promise<void>((resolve) => {
-      setImmediate(resolve);
-    });
-  }
 }
 
 test("Story 12: cleanup refuses a recorded tmux socket other than omp-verify-<runId> and removes nothing", async (t) => {
