@@ -1,9 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { readFileSync, unlinkSync } from "node:fs";
+import { readFileSync, statSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { appendEvent, writeSummary, type Summary } from "../../core/evidence.ts";
+import { appendEventLine, writeSummary, type Summary } from "../../core/evidence.ts";
 import { VerifyError } from "../../core/errors.ts";
 import { summarizeOmpRun } from "../../core/omp-summary.ts";
 import { reduceMessageUpdate } from "../../core/message-update.ts";
@@ -11,6 +11,7 @@ import { readRun, type RunState } from "../../core/run-store.ts";
 import { FrameDecoder } from "./frame-decoder.ts";
 import { BACKSTOP_GRACE_SEC, capHit, nextBackstopDelayMs, type Caps } from "./caps.ts";
 import type { HostResponse } from "./host-client.ts";
+import { createLogLimit } from "./log-limit.ts";
 import { ompEnv } from "./isolation.ts";
 import { readEvents } from "./record.ts";
 import { forEachEvent } from "./event-log.ts";
@@ -28,6 +29,7 @@ export interface RunHostOptions {
   args: string[];
   env: NodeJS.ProcessEnv;
   caps: Caps;
+  maxLogBytes: number;
 }
 
 interface OmpExitInfo {
@@ -140,6 +142,12 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
     (max, event) => (typeof event.seq === "number" && event.seq > max ? event.seq : max),
     0,
   );
+  const eventsPath = join(evidenceDir, "events.jsonl");
+  const appendLimited = createLogLimit(
+    opts.maxLogBytes,
+    statSync(eventsPath, { throwIfNoEntry: false })?.size ?? 0,
+    (line) => appendEventLine(evidenceDir, line),
+  );
   let phase: "starting" | "ready" | "exited" = "starting";
   let everReady = false;
   let negotiationStarted = false;
@@ -169,17 +177,19 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
     return readRun(opts.root, opts.runId);
   }
 
-  function logEvent(type: string, fields: Record<string, unknown> = {}): number {
+  function logEvent(type: string, fields: Record<string, unknown> = {}, bulk = false): number {
     seq += 1;
     const event = { type, at: new Date().toISOString(), seq, ...fields };
-    appendEvent(evidenceDir, event);
+    if (appendLimited(event, bulk) === "truncated") {
+      // So that `evidence` shows the cut while the run is still live.
+      rebuildSummary();
+    }
     return seq;
   }
 
   function appendRecord(event: { type: string } & Record<string, unknown>): number {
     seq += 1;
-    const full = { ...event, at: new Date().toISOString(), seq };
-    appendEvent(evidenceDir, full);
+    appendLimited({ ...event, at: new Date().toISOString(), seq }, false);
     return seq;
   }
 
@@ -390,15 +400,23 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
       });
       return;
     }
-    logEvent("ui_presentation", { requestId, method });
+    logEvent("ui_presentation", { requestId, method }, true);
   }
 
   function handleFrame(frame: Record<string, unknown>): void {
+    // Decided before the response resolves its pending request and removes it.
+    const alwaysStored =
+      frame.type === "ready" ||
+      frame.type === "prompt_result" ||
+      frame.type === "session_settled" ||
+      (frame.type === "response" && typeof frame.id === "string" && pendingRpc.has(frame.id)) ||
+      (frame.type === "extension_error" && phase === "starting");
     // The log keeps the reduced frame; live waiters and pending requests get the full one.
     const stored = reduceMessageUpdate(frame);
     const frameSeq = logEvent(
       "rpc_out",
       stored === frame ? { frame } : { frame: stored, reduced: true },
+      !alwaysStored,
     );
     evaluateFrameWaiters(frameSeq, frame);
     if (frame.type === "response" && typeof frame.id === "string") {
@@ -653,7 +671,7 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
           "timeoutMs" in req && typeof req.timeoutMs === "number" ? req.timeoutMs : 10000;
         // Raw events, not readEvents: the reply carries the frame as stored.
         let logged: { seq: number; frame: Record<string, unknown> } | null = null;
-        forEachEvent(join(evidenceDir, "events.jsonl"), (event) => {
+        forEachEvent(eventsPath, (event) => {
           if (
             logged !== null ||
             typeof event.seq !== "number" ||
@@ -844,7 +862,7 @@ export async function runHost(opts: RunHostOptions): Promise<void> {
         outBuffer = outBuffer.slice(newline + 1);
         for (const decoded of decoder.push(line)) {
           if (decoded.kind === "malformed") {
-            logEvent("malformed_frame", { raw: decoded.raw, reason: decoded.reason });
+            logEvent("malformed_frame", { raw: decoded.raw, reason: decoded.reason }, true);
             continue;
           }
           handleFrame(decoded.frame);
@@ -970,8 +988,12 @@ if (
   if (caps === null) {
     throw new Error("OMP_VERIFY_RUN_HOST_CONFIG must hold caps");
   }
+  const maxLogBytes = "maxLogBytes" in config ? config.maxLogBytes : undefined;
+  if (typeof maxLogBytes !== "number" || !Number.isSafeInteger(maxLogBytes) || maxLogBytes <= 0) {
+    throw new Error("OMP_VERIFY_RUN_HOST_CONFIG must hold maxLogBytes");
+  }
   const args: string[] = config.args.map((arg: unknown) => String(arg));
   const env = ompEnv(process.env, runId);
   delete env[RUN_HOST_CONFIG_ENV];
-  await runHost({ root, runId, ompBin: config.ompBin, args, env, caps });
+  await runHost({ root, runId, ompBin: config.ompBin, args, env, caps, maxLogBytes });
 }

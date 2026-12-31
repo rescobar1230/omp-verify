@@ -58,6 +58,7 @@ export interface RunState {
     extensions: ExtensionStatus[];
     skills?: { path: string; source: "config" | "option"; name: string; copiedTo: string }[];
     caps?: Caps;
+    maxLogBytes?: number;
     model?: {
       provider: string;
       id: string;

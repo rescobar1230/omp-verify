@@ -1,5 +1,6 @@
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
+import type { EvidenceTruncated } from "./omp-summary.ts";
 import { writeJsonAtomic } from "./run-store.ts";
 
 export interface Summary {
@@ -14,13 +15,19 @@ export interface Summary {
   ompVersion: string | null;
   model: string | null;
   spendUsd: number | null;
+  evidenceTruncated?: EvidenceTruncated;
 }
 
 export function appendEvent(
   evidenceDir: string,
   event: { type: string; at: string } & Record<string, unknown>,
 ): void {
-  appendFileSync(join(evidenceDir, "events.jsonl"), `${JSON.stringify(event)}\n`, "utf8");
+  appendEventLine(evidenceDir, `${JSON.stringify(event)}\n`);
+}
+
+/** Appends one already serialized event, newline included. */
+export function appendEventLine(evidenceDir: string, line: string): void {
+  appendFileSync(join(evidenceDir, "events.jsonl"), line, "utf8");
 }
 
 export function writeSummary(evidenceDir: string, summary: Summary): void {
