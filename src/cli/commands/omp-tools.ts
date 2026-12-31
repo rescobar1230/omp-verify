@@ -9,7 +9,7 @@ import {
 import {
   loadOmpRun,
   readEvents,
-  recordAssertion,
+  recordDecision,
 } from "../../drivers/omp/record.ts";
 import { register } from "../registry.ts";
 
@@ -191,24 +191,31 @@ register({
         `omp-verify omp tools --run ${state.runId}`,
       );
     }
-    const truncation = findTruncation(events);
-    const evidence = truncation === null ? {} : { evidenceTruncated: truncation };
-    let calls = collectToolCalls(events);
-    if (!all) {
-      calls =
-        subagent !== null
-          ? calls.filter((call) => call.subagentId === subagent)
-          : calls.filter((call) => call.subagentId === null);
-    }
-    if (prompt !== null) {
-      calls = calls.filter((call) => call.promptId === prompt);
-    }
+    const decide = (events: OmpEvent[]) => {
+      const truncation = findTruncation(events);
+      let calls = collectToolCalls(events);
+      if (!all) {
+        calls =
+          subagent !== null
+            ? calls.filter((call) => call.subagentId === subagent)
+            : calls.filter((call) => call.subagentId === null);
+      }
+      if (prompt !== null) {
+        calls = calls.filter((call) => call.promptId === prompt);
+      }
+      return {
+        calls,
+        assertions: checkToolExpectations(calls, expectations, truncation),
+        evidence: truncation === null ? {} : { evidenceTruncated: truncation },
+      };
+    };
+    const {
+      calls,
+      assertions: results,
+      evidence,
+    } = await recordDecision(root, state, events, decide);
     if (expectations.length === 0) {
       return { runId: state.runId, calls, ...evidence };
-    }
-    const results = checkToolExpectations(calls, expectations, truncation);
-    for (const result of results) {
-      await recordAssertion(root, state, result);
     }
     const assertions = results.map((result) => ({
       name: result.name,
