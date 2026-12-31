@@ -229,3 +229,15 @@ export function killRecorded(root: string, runId?: string): void {
     }
   }
 }
+
+export async function waitUntil(condition: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + 3000;
+  while (!condition()) {
+    if (Date.now() > deadline) {
+      assert.fail(`timed out waiting for ${label}`);
+    }
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+}
