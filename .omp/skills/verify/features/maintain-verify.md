@@ -27,7 +27,7 @@ In an omp session with the skill linked into a discovered skills directory, ask 
 
 ## Gotchas
 
-- The skill's other steps are not run: they need a target repo with a proven verify skill, and `maintain run` launches further omp runs. No command here asserts that behaviour.
+- The skill's other steps are not run: they need a target repo with a proven verify skill, and `maintain run` launches further omp runs when that repo's surface is `omp-extension` or `omp-skill`. No command here asserts that behaviour.
 - The launch fails when omp does not list `launch.model`; the prompt needs `DEEPSEEK_API_KEY` and network access.
 - `omp launch` refuses a control socket path (`<OMP_VERIFY_HOME>/runs/<run-id>/host.sock`) over 107 bytes, and `doctor` does not check this. Set `OMP_VERIFY_HOME` to a shorter directory outside the checkout.
 - `omp launch`, `doctor --run` and `cleanup` identify the run's processes through Linux `/proc/<pid>/stat`. When it cannot be read, `doctor --run` can report a live process as not alive, and `cleanup` can refuse the run or leave a process running. Run `omp stop` before `cleanup`; see [Cleanup](../SKILL.md#cleanup).
