@@ -457,3 +457,45 @@ test("Story 5: checkSubagentExpectations checks none_running from each subagent'
   );
   assert.equal(failed[0]?.detail.includes("reviewer-1"), false);
 });
+
+test("Story 8: on a truncated log none-running fails and every failed detail names the cut", () => {
+  const truncated = { seq: 9, maxLogBytes: 100 };
+  const note = "; evidence log truncated at seq 9";
+  const done = sampleSubagent("worker-1", "worker", 0, [
+    ["spawned", 1],
+    ["completed", 2],
+  ]);
+  const running = sampleSubagent("reviewer-1", "reviewer", 1, [
+    ["spawned", 1],
+    ["started", 3],
+  ]);
+
+  const clean = checkSubagentExpectations([done], [{ kind: "none_running" }], truncated);
+  assert.equal(clean[0]?.passed, false);
+  assert.equal(clean[0]?.detail, `no stored subagent is running${note}`);
+
+  const results = checkSubagentExpectations(
+    [done, running],
+    [
+      { kind: "none_running" },
+      { kind: "status", target: "ghost", status: "started" },
+      {
+        kind: "order",
+        steps: [
+          { target: "reviewer", status: "started" },
+          { target: "worker", status: "completed" },
+        ],
+      },
+      { kind: "status", target: "worker", status: "completed" },
+    ],
+    truncated,
+  );
+  assert.deepEqual(
+    results.map((result) => result.passed),
+    [false, false, false, true],
+  );
+  assert.equal(results[0]?.detail, `reviewer-1(reviewer): spawned@1 → started@3${note}`);
+  assert.equal(results[1]?.detail, `no stored subagent matches "ghost"${note}`);
+  assert.ok(results[2]?.detail.endsWith(note), results[2]?.detail);
+  assert.equal(results[3]?.detail, "worker-1(worker): spawned@1 → completed@2");
+});
