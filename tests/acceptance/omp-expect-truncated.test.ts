@@ -130,7 +130,6 @@ async function start(
     socket,
     tools: (...args: string[]) => cli("omp", "tools", "--run", runId, ...args),
     subagents: (...args: string[]) => cli("omp", "subagents", "--run", runId, ...args),
-    stop: () => cli("omp", "stop", "--run", runId),
     events,
     truncated: marker === undefined ? undefined : { seq: marker.seq as number, maxLogBytes },
     note: `; evidence log truncated at seq ${String(marker?.seq)}`,
@@ -363,10 +362,26 @@ test("Story 7: a matching call stored before the cut does not pass a recorded --
   assert.equal(run.truncated, undefined);
   await cutOnRecord(t, run);
 
-  assertFailedOnCut(run, await run.tools("--expect-called", "write"));
-  await run.stop();
+  const result = await run.tools("--expect-called", "write");
+  assertFailedOnCut(run, result);
   const summary = JSON.parse(
     readFileSync(join(run.runDir, "evidence", "summary.json"), "utf8"),
   ) as Json;
   assert.equal(summary.passed, false);
+  const listed = await run.tools();
+  const stored = (listed.data.calls as Json[]).map((entry) => entry.toolCallId);
+  assert.ok(stored.includes("call-write"), listed.stdout);
+  assert.ok(result.message.includes("when first checked"), result.message);
+});
+
+test("Story 7: a failing call stored before the cut is named by --expect-no-error", async (t) => {
+  const run = await start(t, smallFrames, MAX_LOG_BYTES, {
+    flood: cutting(null, call("call-late-bad", "false", true)),
+  });
+  assert.equal(run.truncated, undefined);
+  await cutOnRecord(t, run);
+
+  const result = await run.tools("--expect-no-error");
+  assertFailedOnCut(run, result);
+  assert.ok(result.message.includes("call-late-bad"), result.message);
 });

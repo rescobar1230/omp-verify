@@ -10,7 +10,7 @@ import {
   type OmpEvent,
 } from "../../core/omp-summary.ts";
 import { isValidRunId, readRun, type RunState } from "../../core/run-store.ts";
-import { asRecord } from "../../core/tool-calls.ts";
+import { asRecord, nameCut, type ExpectationResult } from "../../core/tool-calls.ts";
 import { forEachEvent } from "./event-log.ts";
 import { hostRequest } from "./host-client.ts";
 
@@ -109,11 +109,12 @@ export async function recordAssertion(
 
 /**
  * Decides from `events` and records the assertions. If the log was cut after
- * `events` was read, decides once more from `events` plus the marker, so that
- * nothing stored in between changes a result, and records the assertions that
- * changed. `decide` must return them in the same order each time.
+ * `events` was read, decides once more from the new log and records the
+ * assertions that changed. A failed assertion stays failed, because it is
+ * already recorded and so the run's summary has failed: the command must not
+ * report a pass. `decide` must return the assertions in the same order each time.
  */
-export async function recordDecision<D extends { assertions: Assertion[] }>(
+export async function recordDecision<D extends { assertions: ExpectationResult[] }>(
   root: string,
   state: RunState,
   events: OmpEvent[],
@@ -127,18 +128,25 @@ export async function recordDecision<D extends { assertions: Assertion[] }>(
   if (first.assertions.length === 0 || findTruncation(events) !== null) {
     return first;
   }
-  const marker = readEvents(state.evidenceDir).find((event) => event.type === "evidence_truncated");
-  if (marker === undefined) {
+  const later = readEvents(state.evidenceDir);
+  const truncation = findTruncation(later);
+  if (truncation === null) {
     return first;
   }
-  const second = decide([...events, marker]);
+  const second = decide(later);
+  const assertions: ExpectationResult[] = [];
   for (const [index, assertion] of second.assertions.entries()) {
-    const before = first.assertions[index];
-    if (before?.passed !== assertion.passed || before.detail !== assertion.detail) {
-      await recordAssertion(root, state, assertion);
+    const before = first.assertions[index]!;
+    const kept =
+      assertion.passed && !before.passed
+        ? nameCut({ ...before, detail: `${before.detail} when first checked` }, truncation)
+        : assertion;
+    if (before.passed !== kept.passed || before.detail !== kept.detail) {
+      await recordAssertion(root, state, kept);
     }
+    assertions.push(kept);
   }
-  return second;
+  return { ...second, assertions };
 }
 
 export function loadOmpRun(
