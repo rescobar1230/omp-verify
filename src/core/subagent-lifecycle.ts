@@ -270,9 +270,13 @@ function matchSubagents(
   return subagents.filter((subagent) => subagent.agent === target);
 }
 
-function targetDetail(matched: SubagentRecord[], target: string): string {
+function targetDetail(
+  matched: SubagentRecord[],
+  target: string,
+  stored: string,
+): string {
   if (matched.length === 0) {
-    return `no subagent matches "${target}"`;
+    return `no ${stored}subagent matches "${target}"`;
   }
   return matched.map(describeLifecycle).join("; ");
 }
@@ -307,6 +311,8 @@ function checkSubagentExpectation(
   expectation: SubagentExpectation,
   truncated: EvidenceTruncated | null,
 ): ExpectationResult {
+  // A dropped event may have held the missing evidence, so speak only of what is stored.
+  const stored = truncated === null ? "" : "stored ";
   if (expectation.kind === "status") {
     const matched = matchSubagents(subagents, expectation.target);
     const passed = matched.some((subagent) =>
@@ -315,7 +321,7 @@ function checkSubagentExpectation(
     return {
       name: `subagents: ${expectation.target}=${expectation.status}`,
       passed,
-      detail: targetDetail(matched, expectation.target),
+      detail: targetDetail(matched, expectation.target, stored),
     };
   }
   if (expectation.kind === "none_running") {
@@ -325,7 +331,7 @@ function checkSubagentExpectation(
       return {
         name: "subagents: none running",
         passed: truncated === null,
-        detail: "no subagent is running",
+        detail: `no ${stored}subagent is running`,
       };
     }
     return {
@@ -338,7 +344,7 @@ function checkSubagentExpectation(
   const seqs: Array<number | null> = [];
   for (const step of expectation.steps) {
     const matched = matchSubagents(subagents, step.target);
-    details.push(targetDetail(matched, step.target));
+    details.push(targetDetail(matched, step.target, stored));
     seqs.push(firstSeqForStatus(matched, step.status));
   }
   let passed = seqs.every((seq) => seq !== null);

@@ -305,6 +305,8 @@ function checkToolExpectation(
   truncated: EvidenceTruncated | null,
 ): ExpectationResult {
   const name = expectationName(expectation);
+  // A dropped event may have held the missing evidence, so speak only of what is stored.
+  const stored = truncated === null ? "" : "stored ";
   if (expectation.kind === "no_error") {
     const failed = calls.filter((call) => call.isError === true);
     if (failed.length > 0) {
@@ -315,18 +317,18 @@ function checkToolExpectation(
       };
     }
     // A dropped event may have held a failing call, so absence proves nothing.
-    return { name, passed: truncated === null, detail: "no call has isError true" };
+    return { name, passed: truncated === null, detail: `no ${stored}call has isError true` };
   }
   const named = calls.filter((call) => call.name === expectation.name);
   if (expectation.args === undefined) {
     const matched = named[0];
     if (matched === undefined) {
-      return { name, passed: false, detail: `no call named ${expectation.name}` };
+      return { name, passed: false, detail: `no ${stored}call named ${expectation.name}` };
     }
     return { name, passed: true, detail: `found call ${matched.toolCallId}` };
   }
   if (named.length === 0) {
-    return { name, passed: false, detail: `no call named ${expectation.name}` };
+    return { name, passed: false, detail: `no ${stored}call named ${expectation.name}` };
   }
   const expectedArgs = expectation.args;
   const matched = named.find((call) =>
@@ -336,7 +338,7 @@ function checkToolExpectation(
     return {
       name,
       passed: false,
-      detail: `no call named ${expectation.name} matched ${JSON.stringify(expectation.args)}; calls seen: ${named.map(describeCall).join("; ")}`,
+      detail: `no ${stored}call named ${expectation.name} matched ${JSON.stringify(expectation.args)}; calls seen: ${named.map(describeCall).join("; ")}`,
     };
   }
   return { name, passed: true, detail: `matched call ${matched.toolCallId}` };

@@ -134,7 +134,7 @@ test("Story 7: on a truncated log --expect-no-error fails, with and without a fo
     assert.equal(clean.code, 1, clean.stdout);
     assert.equal(
       clean.message,
-      `Expectation failed: tools: no error: no call has isError true${run.note}`,
+      `Expectation failed: tools: no error: no stored call has isError true${run.note}`,
     );
     assert.deepEqual(clean.context.evidenceTruncated, run.truncated);
   }
@@ -159,7 +159,7 @@ test("Story 7: on a truncated log --expect-called and --expect-args decide from 
 
   const missing = await run.tools("--expect-called", "write");
   assert.equal(missing.code, 1, missing.stdout);
-  assert.ok(missing.message.endsWith(`no call named write${run.note}`), missing.message);
+  assert.ok(missing.message.endsWith(`no stored call named write${run.note}`), missing.message);
   const unmatched = await run.tools("--expect-called", "bash", "--expect-args", '{"command":"false"}');
   assert.equal(unmatched.code, 1, unmatched.stdout);
   assert.ok(unmatched.message.endsWith(run.note), unmatched.message);
@@ -169,14 +169,14 @@ test("Story 7: on a truncated log --expect-called and --expect-args decide from 
     .filter((event) => event.type === "assertion")
     .map((event) => event.detail as string);
   assert.deepEqual(details.slice(0, 2), ["matched call call-ok", "found call call-ok"]);
-  assert.equal(details[2], `no call named write${run.note}`);
+  assert.equal(details[2], `no stored call named write${run.note}`);
   assert.ok(details[3]?.endsWith(run.note), details[3]);
 });
 
 test("Story 8: on a truncated log --expect-none-running fails, with and without a found running subagent", async (t) => {
   for (const [workerDone, detail, status] of [
     [false, /^subagents: none running failed: worker-1\(worker\): spawned@\d+ → started@\d+;/, "started"],
-    [true, /^subagents: none running failed: no subagent is running;/, "completed"],
+    [true, /^subagents: none running failed: no stored subagent is running;/, "completed"],
   ] as const) {
     const run = await start(t, truncatingFrames(workerDone), MAX_LOG_BYTES);
 

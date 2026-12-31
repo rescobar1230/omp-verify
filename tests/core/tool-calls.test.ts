@@ -524,7 +524,7 @@ test("Story 7: on a truncated log no-error fails and every failed detail names t
 
   const clean = checkToolExpectations([ok], [{ kind: "no_error" }], truncated);
   assert.equal(clean[0]?.passed, false);
-  assert.equal(clean[0]?.detail, `no call has isError true${note}`);
+  assert.equal(clean[0]?.detail, `no stored call has isError true${note}`);
 
   const results = checkToolExpectations(
     [ok, bad],
@@ -542,8 +542,9 @@ test("Story 7: on a truncated log no-error fails and every failed detail names t
     [false, false, false, false, true],
   );
   assert.equal(results[0]?.detail, `calls with isError true: call-bad${note}`);
-  assert.equal(results[1]?.detail, `no call named missing${note}`);
+  assert.equal(results[1]?.detail, `no stored call named missing${note}`);
+  assert.ok(results[2]?.detail.startsWith("no stored call named read matched "), results[2]?.detail);
   assert.ok(results[2]?.detail.endsWith(note), results[2]?.detail);
-  assert.equal(results[3]?.detail, `no call named missing${note}`);
+  assert.equal(results[3]?.detail, `no stored call named missing${note}`);
   assert.equal(results[4]?.detail, "matched call call-ok");
 });
